@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Enums\PunchIssuePriority;
 use App\Enums\PunchIssueStatus;
-use App\Models\Concerns\BelongsToTenant;
 use App\Observers\PunchListIssueObserver;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,7 +30,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 #[ObservedBy(PunchListIssueObserver::class)]
 class PunchListIssue extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity;
+    use HasFactory, LogsActivity;
 
     /**
      * İşi bitmiş sayılan statuslar (cədvəldəki gecikmə rəngi də bunları istisna edir).

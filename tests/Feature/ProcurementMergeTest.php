@@ -5,8 +5,6 @@ namespace Tests\Feature;
 use App\Enums\ApprovalStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\SelectionStatus;
-use App\Filament\Resources\ProjectResource\Pages\EditProject;
-use App\Filament\Resources\ProjectResource\RelationManagers\ProcurementItemsRelationManager;
 use App\Models\Payment;
 use App\Models\ProcurementItem;
 use App\Models\PurchaseOrder;
@@ -15,13 +13,8 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\Finance\ProcurementValueService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Livewire\Livewire;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
 
@@ -44,9 +37,9 @@ class ProcurementMergeTest extends TestCase
         $this->studio = StudioWorld::make('merge');
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function asStaff(string $role): User
@@ -55,7 +48,6 @@ class ProcurementMergeTest extends TestCase
 
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
@@ -66,17 +58,9 @@ class ProcurementMergeTest extends TestCase
         (include database_path(self::MIGRATION))->up();
     }
 
-    private function relationManager()
-    {
-        return Livewire::test(ProcurementItemsRelationManager::class, [
-            'ownerRecord' => $this->studio->project,
-            'pageClass' => EditProject::class,
-        ]);
-    }
-
     private function spec(array $attributes): SpecificationItem
     {
-        return $this->inTenant(fn () => SpecificationItem::create($attributes + [
+        return $this->inStudio(fn () => SpecificationItem::create($attributes + [
             'project_id' => $this->studio->project->id,
             'category' => 'furniture',
             'quantity' => 1,
@@ -120,7 +104,6 @@ class ProcurementMergeTest extends TestCase
         $this->assertNotNull($approved->procurement_item_id);
 
         $item = ProcurementItem::withoutGlobalScopes()->findOrFail($approved->procurement_item_id);
-        $this->assertSame($this->studio->tenant->id, $item->tenant_id);
         $this->assertSame('Kreslo Milano', $item->name);
         $this->assertSame('Poltrona', $item->brand);
         $this->assertSame('M-2', $item->model);
@@ -145,7 +128,7 @@ class ProcurementMergeTest extends TestCase
 
     public function test_linked_specifications_only_fill_missing_fields(): void
     {
-        $item = $this->inTenant(fn () => ProcurementItem::create([
+        $item = $this->inStudio(fn () => ProcurementItem::create([
             'project_id' => $this->studio->project->id,
             'name' => 'Əl ilə adlandırılmış divan',
             'price' => 999,
@@ -191,7 +174,7 @@ class ProcurementMergeTest extends TestCase
     {
         $project = $this->studio->project;
 
-        [$item, $order, $payment] = $this->inTenant(function () use ($project) {
+        [$item, $order, $payment] = $this->inStudio(function () use ($project) {
             $item = ProcurementItem::create(['project_id' => $project->id, 'name' => 'Çilçıraq', 'price' => 100, 'qty' => 2]);
             $supplier = Supplier::create(['name' => 'İşıq MMC']);
 
@@ -236,24 +219,25 @@ class ProcurementMergeTest extends TestCase
         $values = fn () => (new ProcurementValueService)->summary($item->fresh());
 
         $this->assertSame(200.0, $values()['planned']);
-        $this->assertSame(160.0, $values()['ordered']);
+        // «Satınalma» modulu silindi (2026-10-22) — sifariş dəyəri artıq hesablanmır.
+        $this->assertNull($values()['ordered']);
         $this->assertSame(150.0, $values()['paid']);
         $this->assertSame(150.0, $item->fresh()->paidAmount());
 
         // Plan qiyməti dəyişir → sifariş və ödəniş yerində qalır.
-        $this->inTenant(fn () => $item->fresh()->update(['price' => 120]));
-        $this->assertSame([240.0, 160.0, 150.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
+        $this->inStudio(fn () => $item->fresh()->update(['price' => 120]));
+        $this->assertSame([240.0, null, 150.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
 
         // Sifariş sətri dəyişir → plan qiyməti yerində qalır.
-        $this->inTenant(fn () => $order->fresh()->update(['items' => [
+        $this->inStudio(fn () => $order->fresh()->update(['items' => [
             ['procurement_item_id' => $item->id, 'name' => 'Çilçıraq', 'qty' => 2, 'price' => 90],
         ]]));
-        $this->assertSame([240.0, 180.0, 150.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
+        $this->assertSame([240.0, null, 150.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
         $this->assertSame('120.00', $item->fresh()->price);
 
         // Ödəniş geri alınır → plan və sifariş, həm də əl ilə qoyulan işarə yerində qalır.
-        $this->inTenant(fn () => $payment->fresh()->update(['status' => PaymentStatus::Pending]));
-        $this->assertSame([240.0, 180.0, 0.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
+        $this->inStudio(fn () => $payment->fresh()->update(['status' => PaymentStatus::Pending]));
+        $this->assertSame([240.0, null, 0.0], [$values()['planned'], $values()['ordered'], $values()['paid']]);
         $this->assertFalse($item->fresh()->paid);
     }
 
@@ -266,7 +250,7 @@ class ProcurementMergeTest extends TestCase
     {
         $this->expectException(\RuntimeException::class);
 
-        $this->inTenant(fn () => Payment::create([
+        $this->inStudio(fn () => Payment::create([
             'project_id' => $this->studio->otherProject->id,
             'procurement_item_id' => $this->studio->procurementItem->id,
             'title' => 'Yanlış əlaqə', 'amount' => 10, 'status' => 'pending',
@@ -277,7 +261,7 @@ class ProcurementMergeTest extends TestCase
     {
         $item = $this->studio->procurementItem;
 
-        $this->inTenant(function () use ($item): void {
+        $this->inStudio(function () use ($item): void {
             $item->forceFill(['approval_status' => ApprovalStatus::Approved])->save();
             Payment::create([
                 'project_id' => $item->project_id, 'procurement_item_id' => $item->id,
@@ -289,103 +273,6 @@ class ProcurementMergeTest extends TestCase
         $this->assertTrue($item->fresh()->isDeletionLocked());
     }
 
-    // ═══════════════════════ PANEL: KOMPLEKTASİYA TABI ═══════════════════════
-
-    public function test_the_tab_shows_each_value_with_its_source(): void
-    {
-        $item = $this->studio->procurementItem;
-
-        $order = $this->inTenant(function () use ($item) {
-            $order = PurchaseOrder::create([
-                'supplier_id' => Supplier::create(['name' => 'Divan MMC'])->id,
-                'project_id' => $item->project_id,
-                'status' => 'ordered',
-                'items' => [['procurement_item_id' => $item->id, 'name' => 'Divan', 'qty' => 1, 'price' => 900]],
-            ]);
-            Payment::create([
-                'project_id' => $item->project_id, 'procurement_item_id' => $item->id,
-                'title' => 'Divan avansı', 'amount' => 400, 'status' => 'paid', 'paid_at' => now(),
-            ]);
-
-            return $order;
-        });
-
-        $this->asStaff('owner');
-
-        $this->relationManager()
-            ->assertTableColumnVisible('paid_total')
-            ->assertSee('Mənbə: komplektasiya')
-            ->assertSee('Mənbə: satınalma sifarişi №'.$order->id)
-            ->assertSee('Mənbə: mühasibatlıq · 1 ödəniş qeydi')
-            ->assertTableColumnStateSet('ordered_total', 900.0, $item)
-            ->assertTableColumnStateSet('paid_total', 400.0, $item);
-    }
-
-    public function test_payment_amounts_are_hidden_from_a_role_without_accounting_access(): void
-    {
-        // Təchizatçı: Komplektasiya = Tam, Ödənişlər = Yoxdur.
-        $this->asStaff('procurement');
-
-        $this->relationManager()
-            ->assertSuccessful()
-            ->assertTableColumnVisible('ordered_total')
-            ->assertTableColumnHidden('paid_total');
-    }
-
-    public function test_photos_and_technical_documents_are_stored_on_the_position(): void
-    {
-        Storage::fake('public');
-
-        $this->asStaff('procurement');
-
-        $this->relationManager()
-            ->mountTableAction('create')
-            ->setTableActionData([
-                'name' => 'Kran Grohe',
-                'brand' => 'Grohe',
-                'characteristics' => 'Xrom, 1/2"',
-                'unit' => 'ədəd',
-                'price' => 250,
-                'qty' => 2,
-                'selection_status' => SelectionStatus::Proposed->value,
-                'attachments' => [UploadedFile::fake()->image('texniki-pasport.jpg', 20, 20)],
-            ])
-            ->callMountedTableAction()
-            ->assertHasNoTableActionErrors();
-
-        $item = $this->inTenant(fn () => ProcurementItem::where('name', 'Kran Grohe')->firstOrFail());
-
-        $this->assertSame('Grohe', $item->brand);
-        $this->assertSame(SelectionStatus::Proposed, $item->selection_status);
-        $this->assertCount(1, $item->attachments);
-        Storage::disk('public')->assertExists($item->attachments[0]);
-    }
-
-    public function test_a_position_links_to_a_smeta_line_instead_of_copying_it(): void
-    {
-        $this->asStaff('project_manager');
-
-        $item = $this->studio->procurementItem;
-        $line = $this->studio->budgetLine;
-
-        $this->relationManager()
-            ->callTableAction('edit', $item, data: ['budget_line_id' => $line->id])
-            ->assertHasNoTableActionErrors();
-
-        $item = $item->fresh();
-        $this->assertSame($line->id, $item->budget_line_id);
-        $this->assertSame('1200.00', $item->price, 'Smeta əlaqəsi plan qiymətini dəyişməməlidir.');
-        $this->assertSame(1, $line->procurementItems()->count());
-
-        // Başqa layihənin smeta sətri seçilə bilməz.
-        $foreignLine = $this->inTenant(fn () => $this->studio->otherProject->budgetLines()->create([
-            'work_type' => 'Yad sətir', 'qty' => 1, 'work_price' => 1, 'material_price' => 0,
-        ]));
-
-        $this->relationManager()
-            ->callTableAction('edit', $item, data: ['budget_line_id' => $foreignLine->id])
-            ->assertHasTableActionErrors(['budget_line_id']);
-
-        $this->assertSame($line->id, DB::table('procurement_items')->where('id', $item->id)->value('budget_line_id'));
-    }
+    // Panel «Komplektasiya» tabının pozisiya cədvəli testləri 2026-10-22-də çıxarılıb
+    // (tab fayl əsaslıdır — bax ProcurementFilesTest). Model səviyyəli testlər qalır.
 }

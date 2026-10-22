@@ -60,7 +60,8 @@ class ExpenseModuleTest extends TestCase
         $this->assertSame('AZN', $fresh->currency);
 
         // Relations.
-        $this->assertTrue($fresh->project->is($project));
+        // Ofis xərci: layihə bağlantısı artıq yazılmır (fillable-da yoxdur).
+        $this->assertNull($fresh->project_id);
         $this->assertTrue($fresh->creator->is($user));
     }
 
@@ -76,7 +77,7 @@ class ExpenseModuleTest extends TestCase
         $this->assertSame('AZN', Expense::first()->currency);
     }
 
-    public function test_expense_project_is_nullable(): void
+    public function test_expense_without_project_is_the_normal_case(): void
     {
         $expense = Expense::create([
             'category' => ExpenseCategory::Software,
@@ -87,7 +88,6 @@ class ExpenseModuleTest extends TestCase
         ]);
 
         $this->assertNull($expense->fresh()->project_id);
-        $this->assertNull($expense->fresh()->project);
     }
 
     public function test_expense_soft_deletes(): void

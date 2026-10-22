@@ -46,17 +46,17 @@ class StaffRoleScenarioTest extends TestCase
             // page key => [route, allowed roles]
             'clients' => ['filament.app.resources.clients.index', ['owner', 'project_manager', 'designer', 'accountant']],
             'leads' => ['filament.app.resources.leads.index', ['owner', 'project_manager', 'designer', 'accountant']],
-            'expenses' => ['filament.app.resources.expenses.index', ['owner', 'project_manager', 'accountant']],
+            // Ofis xərcləri (2026-10-22) layihəyə bağlı deyil — «yalnız öz layihələri»
+            // rolu (menecer) görmür.
+            'expenses' => ['filament.app.resources.expenses.index', ['owner', 'accountant']],
             'invoices' => ['filament.app.resources.invoices.index', ['owner', 'project_manager', 'accountant']],
-            'suppliers' => ['filament.app.resources.suppliers.index', ['owner', 'project_manager', 'designer', 'procurement', 'accountant']],
-            'purchase-orders' => ['filament.app.resources.purchase-orders.index', ['owner', 'project_manager', 'designer', 'procurement', 'accountant']],
+            // «Satınalma» (təchizatçılar + sifarişlər) modulu 2026-10-22-də silindi.
             // Role constructor changes the permission matrix itself — owner only.
             'roles' => ['filament.app.resources.roles.index', ['owner']],
-            // Studio registry is the platform admin's, not any studio role's.
-            'tenants' => ['filament.app.resources.tenants.index', []],
-            // Studio-wide margins: owner and accountant. A PM's Analytics=View is
-            // scoped to their own projects, so the portfolio page stays closed.
-            'profitability' => ['filament.app.pages.profitability', ['owner', 'accountant']],
+            // Studio-wide money («Maliyyə icmalı», formerly Rentabellik): owner and
+            // accountant. A PM's Payments=View is scoped to their own projects,
+            // so the studio-wide page stays closed.
+            'finance-overview' => ['filament.app.pages.maliyye-icmali', ['owner', 'accountant']],
         ];
 
         $roles = ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant'];
@@ -150,7 +150,7 @@ class StaffRoleScenarioTest extends TestCase
      * hardcodes `role === Accountant` silently ignores every custom role an owner
      * builds — the feature looks present and does nothing.
      */
-    public function test_a_custom_role_with_full_analytics_reaches_the_profitability_page(): void
+    public function test_a_custom_role_with_full_payments_reaches_the_finance_overview_page(): void
     {
         $this->seed(RoleSeeder::class);
 
@@ -178,12 +178,12 @@ class StaffRoleScenarioTest extends TestCase
             'Xüsusi rol matrisdə Analitika=Tam verir, amma AccessMatrix bunu görmür.',
         );
 
-        $status = $this->actingAs($analyst->fresh())->get(route('filament.app.pages.profitability'))->status();
+        $status = $this->actingAs($analyst->fresh())->get(route('filament.app.pages.maliyye-icmali'))->status();
 
         $this->assertSame(
             200,
             $status,
-            'Analitika=Tam verilmiş xüsusi rol rentabellik səhifəsinə girə bilmir — səhifə matrisi deyil, sabit rol adını yoxlayır.',
+            'Ödənişlər=Tam verilmiş xüsusi rol «Maliyyə icmalı»na girə bilmir — səhifə matrisi deyil, sabit rol adını yoxlayır.',
         );
     }
 

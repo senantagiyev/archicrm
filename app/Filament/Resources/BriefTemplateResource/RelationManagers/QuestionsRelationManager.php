@@ -45,11 +45,10 @@ class QuestionsRelationManager extends RelationManager
 
     protected static ?string $pluralModelLabel = 'Suallar';
 
-    /** Sistem şablonunun sualları paneldən qurulmur — cədvəl ümumiyyətlə görünmür. */
+    /** Suallar şablonu redaktə edə bilənə görünür (sistem şablonu da birbaşa redaktə olunur). */
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return $ownerRecord instanceof BriefTemplate
-            && $ownerRecord->isCustom()
             && (auth()->user()?->can('update', $ownerRecord) ?? false);
     }
 
@@ -59,7 +58,7 @@ class QuestionsRelationManager extends RelationManager
             Section::make('Sual')
                 ->columns(2)
                 ->schema([
-                    // Çox bölməli brifdə (sistem şablonunun nüsxəsi və ya bölmə
+                    // Çox bölməli brifdə (sistem şablonu və ya bölmə
                     // əlavə edilmiş fərdi brif) sual hansı bölməyə düşür.
                     // Tək bölməli brifdə seçim mənasızdır — gizlənir, servis
                     // yeganə bölməni özü götürür.
@@ -73,7 +72,7 @@ class QuestionsRelationManager extends RelationManager
                         ->columnSpanFull(),
                     Forms\Components\Select::make('type')
                         ->label('Sual tipi')
-                        // Bankın xüsusi tipli sualı (matris, otaq siyahısı…) nüsxədə
+                        // Bankın xüsusi tipli sualı (matris, otaq siyahısı…) sistem şablonunda
                         // görünür və mətni redaktə olunur, amma tipi dəyişmir: onun
                         // konfiqi konstruktorda qurulmur. Disabled sahə göndərilmir,
                         // servis isə tipi mövcud sətirdən götürür.
@@ -152,7 +151,7 @@ class QuestionsRelationManager extends RelationManager
                                 ->directory('brief/custom')
                                 ->visibility('public')
                                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                                ->maxSize(3072)
+                                ->maxSize(SafeUpload::MAX_KILOBYTES)
                                 ->rules([SafeUpload::image()])
                                 // Mövcud istinad disk yoxlaması uğursuz olduğu üçün
                                 // silinməməlidir — bax BriefQuestionResource-dakı eyni qeyd.

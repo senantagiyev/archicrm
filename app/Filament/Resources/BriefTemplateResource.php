@@ -10,7 +10,6 @@ use App\Filament\Resources\BriefTemplateResource\RelationManagers\SectionsRelati
 use App\Models\BriefTemplate;
 use App\Models\Project;
 use App\Models\User;
-use App\Services\Brief\BriefBuilderService;
 use App\Services\Brief\BriefService;
 use App\Support\AccessMatrix;
 use Filament\Actions;
@@ -22,16 +21,14 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Livewire\Component;
 
 /**
  * Briflər — studiyanın öz brifini qurduğu və müştəriyə göndərdiyi yer.
  *
- * Siyahıda üç növ sətir var: studiyanın FƏRDİ brifləri, platformanın SİSTEM
- * şablonları (Quick, Yaşayış, Kommersiya) və sistem şablonunun studiya
- * NÜSXƏLƏRİ. Sistem şablonu ortaq olduğu üçün yerində dəyişmir — «Redaktə et»
- * studiyaya tam nüsxə verir və nüsxə siyahıda orijinalın yerini tutur
- * (copy-on-write). Suallar və bölmələr redaktə səhifəsində qurulur.
+ * Siyahıda FƏRDİ briflər və SİSTEM şablonları (Quick, Yaşayış, Kommersiya)
+ * var. Hamısı birbaşa redaktə olunur — nüsxə yoxdur; sistem şablonu ilk
+ * dəyişiklikdə seeder-dən ayrılır (`customized_at`). Suallar və bölmələr
+ * redaktə səhifəsində qurulur.
  */
 class BriefTemplateResource extends Resource
 {
@@ -51,16 +48,12 @@ class BriefTemplateResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'name';
 
-    /**
-     * Sistem şablonları + yalnız BU studiyanın brifləri; fərdilər üstdə.
-     * Studiyanın nüsxəsi olan sistem şablonu siyahıdan düşür (`catalogFor`).
-     */
+    /** Bütün şablonlar; fərdi briflər sistem şablonlarından üstdə. */
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            ->catalogFor(auth()->user()?->tenant_id)
             ->withCount('questions')
-            ->orderByRaw('tenant_id is null')
+            ->orderByRaw(static::systemFirstSql().' asc', BriefTemplate::BANK_KEYS)
             ->orderBy('position')
             ->orderBy('id');
     }
@@ -98,24 +91,20 @@ class BriefTemplateResource extends Resource
                 Tables\Columns\TextColumn::make('name')
                     ->label('Ad')
                     ->formatStateUsing(fn ($state) => is_array($state) ? ($state['az'] ?? reset($state)) : $state)
-                    ->description(fn (BriefTemplate $record) => match (true) {
-                        $record->isFork() => 'Sistem şablonunun sizin versiyanız · '.$record->levelLabel(),
-                        $record->isSystem() => $record->levelLabel(),
-                        default => null,
-                    })
+                    ->description(fn (BriefTemplate $record) => $record->isSystem() ? $record->levelLabel() : null)
                     ->searchable()
                     ->weight('semibold'),
                 Tables\Columns\TextColumn::make('origin')
                     ->label('Mənşə')
                     ->state(fn (BriefTemplate $record) => match (true) {
-                        $record->isFork() => 'Redaktə edilmiş şablon',
                         $record->isCustom() => 'Fərdi brif',
+                        $record->isCustomized() => 'Redaktə edilmiş sistem şablonu',
                         default => 'Sistem şablonu',
                     })
                     ->badge()
                     ->color(fn (BriefTemplate $record) => match (true) {
-                        $record->isFork() => 'info',
                         $record->isCustom() => 'warning',
+                        $record->isCustomized() => 'info',
                         default => 'gray',
                     }),
                 Tables\Columns\TextColumn::make('questions_count')
@@ -141,8 +130,8 @@ class BriefTemplateResource extends Resource
                     ->trueLabel('Yalnız fərdi briflər')
                     ->falseLabel('Yalnız sistem şablonları')
                     ->queries(
-                        true: fn (Builder $q) => $q->whereNotNull('tenant_id'),
-                        false: fn (Builder $q) => $q->whereNull('tenant_id'),
+                        true: fn (Builder $q) => $q->whereNotIn('key', BriefTemplate::BANK_KEYS),
+                        false: fn (Builder $q) => $q->whereIn('key', BriefTemplate::BANK_KEYS),
                     ),
             ])
             ->actions([
@@ -150,11 +139,10 @@ class BriefTemplateResource extends Resource
                     ->label('Redaktə et')
                     ->icon('heroicon-o-pencil-square')
                     ->visible(fn (BriefTemplate $record) => auth()->user()?->can('update', $record)),
-                static::customizeAction(),
                 static::sendToProjectAction(),
                 Actions\DeleteAction::make()
-                    ->label(fn (BriefTemplate $record) => $record->isFork() ? 'Sistem versiyasına qayıt' : 'Sil')
-                    ->icon(fn (BriefTemplate $record) => $record->isFork() ? 'heroicon-o-arrow-uturn-left' : 'heroicon-o-trash')
+                    ->label('Sil')
+                    ->icon('heroicon-o-trash')
                     ->requiresConfirmation()
                     ->modalDescription(fn (BriefTemplate $record) => static::deleteDescription($record))
                     ->visible(fn (BriefTemplate $record) => auth()->user()?->can('delete', $record)),
@@ -163,48 +151,21 @@ class BriefTemplateResource extends Resource
             ->emptyStateDescription('«Yeni brif» ilə öz sual dəstinizi qurun və ya sistem şablonlarından birini layihəyə göndərin.');
     }
 
-    /**
-     * Sistem şablonunun «Redaktə et» düyməsi — copy-on-write.
-     *
-     * Ortaq sətir dəyişdirilmir: studiyaya bütün bölmələri, sualları, şərti
-     * məntiqi və şəkilləri ilə TAM nüsxə yaradılır, sonra nüsxənin redaktə
-     * səhifəsi açılır. Nüsxə bu studiyanın siyahısında orijinalın yerini tutur
-     * və yeni layihələr onunla açılır; digər studiyalar heç nə hiss etmir.
-     */
-    public static function customizeAction(): Actions\Action
-    {
-        return Actions\Action::make('customize')
-            ->label('Redaktə et')
-            ->icon('heroicon-o-pencil-square')
-            ->color('gray')
-            ->visible(fn (BriefTemplate $record) => auth()->user()?->can('customize', $record) ?? false)
-            ->authorize(fn (BriefTemplate $record) => auth()->user()?->can('customize', $record) ?? false)
-            ->requiresConfirmation()
-            ->modalIcon('heroicon-o-document-duplicate')
-            ->modalHeading(fn (BriefTemplate $record) => '«'.$record->getTranslation('name', 'az').'» şablonunu redaktə et')
-            ->modalDescription('Sistem şablonu bütün studiyalar üçün ortaqdır, ona görə studiyanız üçün onun tam nüsxəsi yaradılacaq: bütün bölmələr, suallar, variantlar və şəkillər. Nüsxəni istədiyiniz kimi dəyişirsiniz; siyahıda və yeni layihələrdə orijinalın yerini o tutur. Artıq göndərilmiş briflər köhnə versiyada qalır. Nüsxəni silsəniz, sistem versiyası geri qayıdır.')
-            ->modalSubmitActionLabel('Nüsxə yarat və redaktə et')
-            ->action(function (BriefTemplate $record, Component $livewire): void {
-                $user = auth()->user();
-                abort_unless($user instanceof User && $user->can('customize', $record), 403);
-
-                $fork = app(BriefBuilderService::class)->forkTemplate($record, $user);
-
-                Notification::make()
-                    ->success()
-                    ->title('Şablonun nüsxəsi yaradıldı')
-                    ->body('İndi sualları və bölmələri dəyişə bilərsiniz. Orijinal şablon dəyişməyib.')
-                    ->send();
-
-                $livewire->redirect(static::getUrl('edit', ['record' => $fork]));
-            });
-    }
-
     public static function deleteDescription(BriefTemplate $record): string
     {
-        return $record->isFork()
-            ? 'Sizin versiyanız silinəcək və siyahıda yenidən orijinal sistem şablonu görünəcək. Bu, yalnız versiyanız heç bir layihəyə göndərilməyibsə mümkündür.'
-            : 'Brif və onun bütün sualları silinəcək. Bu brif heç bir layihəyə göndərilməyibsə mümkündür.';
+        return 'Brif və onun bütün sualları silinəcək. Bu brif heç bir layihəyə göndərilməyibsə mümkündür.';
+    }
+
+    /**
+     * Sıralama ifadəsi: sistem (bank) şablonu 1, fərdi brif 0 — fərdilər üstdə.
+     * `brief_templates.key` cədvəllə yazılır: MySQL-də `key` ehtiyat sözdür,
+     * nöqtədən sonra isə identifikator kimi qəbul olunur.
+     */
+    public static function systemFirstSql(): string
+    {
+        $placeholders = implode(', ', array_fill(0, count(BriefTemplate::BANK_KEYS), '?'));
+
+        return "case when brief_templates.key in ({$placeholders}) then 1 else 0 end";
     }
 
     /**

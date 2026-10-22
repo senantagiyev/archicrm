@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\DecisionSource;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +13,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class ProjectDecision extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity;
+    use HasFactory, LogsActivity;
 
     protected $fillable = [
         'project_id',

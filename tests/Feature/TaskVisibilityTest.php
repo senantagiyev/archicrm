@@ -3,13 +3,11 @@
 namespace Tests\Feature;
 
 use App\Enums\TaskStatus;
-use App\Filament\Pages\TaskPlanner;
 use App\Filament\Resources\TaskResource;
 use App\Filament\Resources\TaskResource\Pages\ListTasks;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Features\SupportRedirects\SupportRedirects;
@@ -54,7 +52,6 @@ class TaskVisibilityTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -107,7 +104,7 @@ class TaskVisibilityTest extends TestCase
         $this->asStaff('designer');
 
         // «Hamısı» görünüşü — `mine` süzgəci olmadan da həmkarın işi düşmür.
-        $titles = collect(Livewire::test(TaskPlanner::class)->set('scope', 'all')->instance()->getGroupedTasks())
+        $titles = collect(Livewire::test(ListTasks::class)->set('boardScope', 'all')->instance()->getGroupedTasks())
             ->flatten(1)
             ->map(fn (Task $task) => $task->title)
             ->all();
@@ -130,7 +127,7 @@ class TaskVisibilityTest extends TestCase
 
     private function task(string $title, User $assignee, User $author): Task
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Task::create([
+        return value(fn () => Task::create([
             'project_id' => $this->studio->project->id,
             'stage_id' => $this->studio->stage->id,
             'title' => $title,
@@ -154,7 +151,6 @@ class TaskVisibilityTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

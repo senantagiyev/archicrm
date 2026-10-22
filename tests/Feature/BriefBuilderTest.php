@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Enums\BriefStatus;
-use App\Filament\Resources\BriefQuestionResource;
 use App\Filament\Resources\BriefTemplateResource;
 use App\Filament\Resources\BriefTemplateResource\Pages\CreateBriefTemplate;
 use App\Filament\Resources\BriefTemplateResource\Pages\EditBriefTemplate;
@@ -21,7 +20,6 @@ use App\Notifications\BriefPresented;
 use App\Services\Brief\BriefBuilderService;
 use App\Services\Brief\BriefService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\TranslationSeeder;
 use Filament\Facades\Filament;
@@ -82,7 +80,6 @@ class BriefBuilderTest extends TestCase
     protected function tearDown(): void
     {
         File::deleteDirectory($this->diskRoot);
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -100,7 +97,7 @@ class BriefBuilderTest extends TestCase
             ->assertHasNoFormErrors()
             ->assertRedirect();
 
-        $template = BriefTemplate::where('tenant_id', $this->studio->tenant->id)->firstOrFail();
+        $template = BriefTemplate::where('level', BriefTemplate::LEVEL_CUSTOM)->firstOrFail();
 
         $this->assertSame('Sənan bəy üçün hazırlanmış brif', $template->getTranslation('name', 'az'));
         $this->assertSame('Mənzil, 3 otaq', $template->getTranslation('description', 'az'));
@@ -292,79 +289,6 @@ class BriefBuilderTest extends TestCase
         $this->assertFalse($owner->fresh()->can('delete', $template->fresh()), 'Göndərilmiş brif silinə bilməz — cavablar sualsız qalar.');
     }
 
-    /** Sistem şablonu paneldən dəyişdirilmir; onun sual cədvəli ümumiyyətlə açılmır. */
-    public function test_system_templates_are_visible_but_never_editable(): void
-    {
-        $owner = $this->asStaff('owner');
-        $system = BriefTemplate::where('key', 'residential')->firstOrFail();
-
-        $this->assertTrue($owner->can('view', $system));
-        $this->assertFalse($owner->can('update', $system));
-        $this->assertFalse($owner->can('delete', $system));
-        $this->assertFalse(QuestionsRelationManager::canViewForRecord($system, EditBriefTemplate::class));
-
-        $this->get(BriefTemplateResource::getUrl('edit', ['record' => $system]))->assertForbidden();
-
-        // Siyahıda görünür — göndərmək üçün.
-        Livewire::test(ListBriefTemplates::class)
-            ->assertCanSeeTableRecords([$system])
-            ->assertTableActionVisible('sendToProject', $system)
-            ->assertTableActionHidden('edit', $system)
-            // Yerində redaktə yox — «Redaktə et» studiya nüsxəsi yaradır (BriefTemplateForkTest).
-            ->assertTableActionVisible('customize', $system);
-
-        // Sistem bankının sualı isə konstruktor servisi ilə də dəyişdirilmir.
-        $bankQuestion = $system->questions()->firstOrFail();
-        $this->expectException(\InvalidArgumentException::class);
-        app(BriefBuilderService::class)->updateQuestion($bankQuestion, ['label' => 'Pozuntu']);
-    }
-
-    /** Studiya B studiya A-nın fərdi brifini nə görür, nə redaktə edir, nə göndərir. */
-    public function test_a_custom_brief_is_invisible_to_another_studio(): void
-    {
-        $this->asStaff('owner');
-        $template = $this->customTemplate('A studiyasının brifi');
-        $this->questionsManager($template)->callTableAction('create', data: ['type' => 'text', 'label' => 'A sualı']);
-
-        $other = StudioWorld::make('builder-b');
-        $stranger = $this->asStaff('owner', $other);
-
-        $this->assertFalse($stranger->can('view', $template));
-        $this->assertFalse($stranger->can('update', $template));
-
-        Livewire::test(ListBriefTemplates::class)
-            ->assertCanNotSeeTableRecords([$template])
-            ->assertCanSeeTableRecords([BriefTemplate::where('key', 'residential')->firstOrFail()]);
-
-        $status = $this->get(BriefTemplateResource::getUrl('edit', ['record' => $template]))->status();
-        $this->assertContains($status, [403, 404], 'Yad studiya fərdi brifin redaktə səhifəsini açdı.');
-
-        // Layihənin «göndər» siyahısında da yoxdur.
-        $html = Livewire::test(BriefAnswersRelationManager::class, [
-            'ownerRecord' => $other->project, 'pageClass' => EditProject::class,
-        ])->mountTableAction('briefTemplate')->html();
-
-        $this->assertStringNotContainsString(
-            'A studiyasının brifi',
-            $html,
-            'Yad studiyanın göndərmə siyahısında A-nın brifi göründü. stranger tenant='.auth()->user()?->tenant_id
-                .' A tenant='.$template->tenant_id.' | '.substr($html, max(0, (int) mb_strpos($html, 'A studiyasının brifi') - 300), 700),
-        );
-
-        // Payload ilə birbaşa göndərmək də alınmır.
-        try {
-            Livewire::test(BriefAnswersRelationManager::class, ['ownerRecord' => $other->project, 'pageClass' => EditProject::class])
-                ->callTableAction('briefTemplate', data: ['brief_template_id' => $template->id]);
-        } catch (\Throwable) {
-            // 404 / validasiya — hər ikisi qəbulolunandır.
-        }
-
-        $this->assertNull(Brief::withoutGlobalScopes()->where('project_id', $other->project->id)->whereNotNull('presented_at')->first());
-
-        // Yad sual «Brif şəkilləri» ekranında da görünmür.
-        $this->assertNull(BriefQuestionResource::getEloquentQuery()->whereHas('section', fn ($q) => $q->where('brief_template_id', $template->id))->first());
-    }
-
     /** Rollar: Brif = Tam yaradır, Brif = Baxış yalnız baxır, Brif = Yoxdur heç girmir. */
     public function test_only_roles_with_full_brief_access_can_build(): void
     {
@@ -388,7 +312,7 @@ class BriefBuilderTest extends TestCase
     {
         // Studiya tərəfdə qaralama var (menecer «Brif» tabını açmışdı) — amma
         // göndərilməyib.
-        $this->inTenant(fn () => app(BriefService::class)->forProject($this->studio->project));
+        $this->inStudio(fn () => app(BriefService::class)->forProject($this->studio->project));
 
         $this->assertFalse($this->studio->project->fresh()->brief->isPresented());
 
@@ -716,7 +640,6 @@ class BriefBuilderTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($world->tenant->id);
 
         return $user;
     }
@@ -732,9 +655,9 @@ class BriefBuilderTest extends TestCase
         return [UploadedFile::fake()->image($name, $width, $height)];
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function customTemplate(string $name = 'Fərdi brif'): BriefTemplate

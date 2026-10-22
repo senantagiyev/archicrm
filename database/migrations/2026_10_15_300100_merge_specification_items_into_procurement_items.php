@@ -4,6 +4,7 @@ use App\Enums\SelectionStatus;
 use App\Enums\SpecificationCategory;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Spesifikasiya sətirlərini vahid «Komplektasiya» pozisiyalarına birləşdirir.
@@ -59,8 +60,10 @@ return new class extends Migration
         $price = round((float) $spec->client_price, 2);
         $qty = round((float) $spec->quantity, 2);
 
-        $itemId = DB::table('procurement_items')->insertGetId([
-            'tenant_id' => $spec->tenant_id ?? null,
+        // `tenant_id` yalnız sütun hələ varsa köçürülür (studiyalar 2026_10_22_500000 ilə silinib).
+        $tenant = Schema::hasColumn('procurement_items', 'tenant_id') ? ['tenant_id' => $spec->tenant_id ?? null] : [];
+
+        $itemId = DB::table('procurement_items')->insertGetId($tenant + [
             'project_id' => $spec->project_id,
             'name' => $spec->product_name,
             'brand' => $spec->brand,

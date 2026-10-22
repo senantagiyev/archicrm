@@ -54,6 +54,13 @@
                                 {{ t('portal.approval_open_file') }}
                             </a>
                         @endif
+                        {{-- Komplektasiya faylı: fayllar və tarixçə «Komplektasiya» bölməsindədir. --}}
+                        @if ($approval->approvable instanceof \App\Models\ProcurementFile)
+                            <a href="{{ route('portal.procurement', $project) }}#procurement-file-{{ $approval->approvable->id }}"
+                                class="mt-2 inline-flex items-center gap-1 text-helper font-semibold text-ink underline">
+                                {{ t('portal.approval_open_file') }}
+                            </a>
+                        @endif
                         {{-- Material: razılaşdırmaya göndərilmiş VERSİYANIN faylı
                              (müştəri daxili versiyaları görmür). --}}
                         @if ($approval->approvable instanceof \App\Models\Deliverable && $approval->deliverable_version_id)

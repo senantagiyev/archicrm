@@ -284,7 +284,7 @@ class BriefController extends Controller
 
         $validated = $request->validate([
             'question_id' => ['required', 'integer'],
-            'file' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png', SafeUpload::document()],
+            'file' => ['required', 'file', SafeUpload::maxRule(), 'mimes:pdf,jpg,jpeg,png', SafeUpload::document()],
         ]);
 
         $question = $section->questions()->findOrFail($validated['question_id']);

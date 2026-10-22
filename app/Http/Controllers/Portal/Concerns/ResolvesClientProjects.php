@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Portal\Concerns;
 
 use App\Enums\ProjectStatus;
+use App\Models\ClientUser;
 use App\Models\Project;
+use App\Services\Portal\PortalBadges;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -35,6 +37,20 @@ trait ResolvesClientProjects
     protected function clientProject(int|string $projectId): Project
     {
         return $this->clientProjects()->findOrFail($projectId);
+    }
+
+    /**
+     * Müştəri bölməni açdı — naviqasiyadakı «yeni» nişanı sönür
+     * ({@see PortalBadges::markSeen()}). Səhifəni render edən `index()` çağırır,
+     * view-dan ƏVVƏL: nişan həmin səhifənin özündə artıq görünmür.
+     */
+    protected function markSectionSeen(string $section, ?Project $project = null): void
+    {
+        $user = Auth::guard('customer')->user();
+
+        if ($user instanceof ClientUser) {
+            app(PortalBadges::class)->markSeen($user, $section, $project);
+        }
     }
 
     /**

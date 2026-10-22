@@ -16,7 +16,6 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * Mühasibatlıq → Müqavilələr və sənədlər (TZ «Layihə naviqasiyası» §9:
@@ -100,7 +99,7 @@ class ContractDocumentResource extends Resource
             Forms\Components\FileUpload::make('file_path')
                 ->label('Fayl')
                 ->acceptedFileTypes(['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'text/csv'])
-                ->maxSize(20480)
+                ->maxSize(SafeUpload::MAX_KILOBYTES)
                 ->rules([SafeUpload::document()])
                 ->helperText('İcazə verilən formatlar: PDF, Word, Excel, şəkil (JPG/PNG). SVG və icra olunan fayllar qəbul edilmir.')
                 ->disk('public')
@@ -154,7 +153,8 @@ class ContractDocumentResource extends Resource
                     ->label('Yüklə')
                     ->icon('heroicon-o-arrow-down-tray')
                     ->visible(fn (Document $record) => auth()->user()?->can('view', $record))
-                    ->url(fn (Document $record) => Storage::disk('public')->url($record->file_path))
+                    // Avtorizasiyalı marşrut — public disk URL-i linki olan hər kəsə açıq idi.
+                    ->url(fn (Document $record) => route('documents.download', $record))
                     ->openUrlInNewTab(),
                 Actions\EditAction::make(),
                 Actions\DeleteAction::make()

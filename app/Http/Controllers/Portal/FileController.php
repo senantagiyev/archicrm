@@ -52,6 +52,7 @@ class FileController extends Controller
     public function index(Request $request, int $project, ClientMaterialCards $cards)
     {
         $project = $this->clientProject($project);
+        $this->markSectionSeen('files', $project);
 
         $filter = $request->query('filter');
         $filter = isset(self::FILTERS[$filter]) ? $filter : 'all';

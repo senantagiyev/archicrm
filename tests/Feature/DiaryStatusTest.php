@@ -4,11 +4,11 @@ namespace Tests\Feature;
 
 use App\Enums\DiaryEntryStatus;
 use App\Filament\Resources\ProjectResource\Pages\EditProject;
-use App\Filament\Resources\ProjectResource\RelationManagers\DiaryRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\DiaryEntry;
+use App\Models\Supervision\SupervisionEntry;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
@@ -37,7 +37,6 @@ class DiaryStatusTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -48,7 +47,7 @@ class DiaryStatusTest extends TestCase
         $entry = $this->entry('Status verilməyən qeyd');
 
         $this->assertSame(DiaryEntryStatus::New, $entry->status);
-        $this->assertSame(DiaryEntryStatus::New, $this->inTenant(fn () => $entry->fresh())->status);
+        $this->assertSame(DiaryEntryStatus::New, $this->inStudio(fn () => $entry->fresh())->status);
     }
 
     public function test_every_status_has_a_label_and_a_colour(): void
@@ -70,13 +69,16 @@ class DiaryStatusTest extends TestCase
         $this->relationManager()
             ->mountTableAction('create')
             ->setTableActionData([
-                'body' => 'Divarın rəngi layihəyə uyğun deyil.',
-                'status' => DiaryEntryStatus::UnderReview->value,
+                'type' => 'visit',
+                'diary' => [
+                    'body' => 'Divarın rəngi layihəyə uyğun deyil.',
+                    'status' => DiaryEntryStatus::UnderReview->value,
+                ],
             ])
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
 
         $this->assertSame(DiaryEntryStatus::UnderReview, $entry->status);
     }
@@ -88,11 +90,14 @@ class DiaryStatusTest extends TestCase
         $this->relationManager()
             ->mountTableAction('create')
             ->setTableActionData([
-                'body' => 'Saxta status cəhdi.',
-                'status' => 'hacked',
+                'type' => 'visit',
+                'diary' => [
+                    'body' => 'Saxta status cəhdi.',
+                    'status' => 'hacked',
+                ],
             ])
             ->callMountedTableAction()
-            ->assertHasTableActionErrors(['status']);
+            ->assertHasTableActionErrors(['diary.status']);
     }
 
     public function test_the_quick_action_changes_the_status(): void
@@ -101,12 +106,12 @@ class DiaryStatusTest extends TestCase
         $this->asStaff('designer');
 
         $this->relationManager()
-            ->callAction(TestAction::make('changeStatus')->table($entry), [
+            ->callAction(TestAction::make('changeStatus')->table(SupervisionEntry::keyFor($entry)), [
                 'status' => DiaryEntryStatus::Done->value,
             ])
             ->assertHasNoFormErrors();
 
-        $this->assertSame(DiaryEntryStatus::Done, $this->inTenant(fn () => $entry->fresh())->status);
+        $this->assertSame(DiaryEntryStatus::Done, $this->inStudio(fn () => $entry->fresh())->status);
     }
 
     public function test_a_view_only_role_does_not_get_the_status_action(): void
@@ -115,7 +120,7 @@ class DiaryStatusTest extends TestCase
         $this->asStaff('accountant');
 
         $this->relationManager()
-            ->assertActionHidden(TestAction::make('changeStatus')->table($entry));
+            ->assertActionHidden(TestAction::make('changeStatus')->table(SupervisionEntry::keyFor($entry)));
     }
 
     public function test_the_table_filters_by_status(): void
@@ -126,7 +131,7 @@ class DiaryStatusTest extends TestCase
 
         $this->relationManager()
             ->assertCanSeeTableRecords([$done, $pending])
-            ->filterTable('status', DiaryEntryStatus::Done->value)
+            ->filterTable('diary_status', DiaryEntryStatus::Done->value)
             ->assertCanSeeTableRecords([$done])
             ->assertCanNotSeeTableRecords([$pending]);
     }
@@ -157,7 +162,7 @@ class DiaryStatusTest extends TestCase
 
     private function entry(string $body, ?DiaryEntryStatus $status = null, bool $published = false): DiaryEntry
     {
-        return $this->inTenant(fn () => $this->studio->project->diaryEntries()->create(array_filter([
+        return $this->inStudio(fn () => $this->studio->project->diaryEntries()->create(array_filter([
             'author_user_id' => $this->studio->user('designer')->id,
             'body' => $body,
             'status' => $status?->value,
@@ -171,20 +176,19 @@ class DiaryStatusTest extends TestCase
 
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function relationManager()
     {
-        return Livewire::test(DiaryRelationManager::class, [
+        return Livewire::test(SupervisionRelationManager::class, [
             'ownerRecord' => $this->studio->project,
             'pageClass' => EditProject::class,
         ]);

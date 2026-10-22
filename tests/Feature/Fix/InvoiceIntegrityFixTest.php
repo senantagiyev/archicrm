@@ -5,8 +5,7 @@ namespace Tests\Feature\Fix;
 use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
 use App\Models\Payment;
-use App\Services\Finance\ProfitabilityService;
-use App\Support\TenantContext;
+use App\Services\Finance\FinanceSummary;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -33,7 +32,7 @@ class InvoiceIntegrityFixTest extends TestCase
 
     private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function invoice(array $attributes): Invoice
@@ -47,10 +46,30 @@ class InvoiceIntegrityFixTest extends TestCase
         ], $attributes)));
     }
 
+    /**
+     * Fakturalar üzrə debitor borc — köhnə `ProfitabilityService::portfolio()`
+     * ilə EYNİ SQL (`SUM(total - paid_amount)`). Servis «Maliyyə icmalı» ilə
+     * əvəzləndi (2026-10-22), amma bu testlərin qoruduğu faktura invariantları
+     * (mənfi/artıq ödəniş qalığı «yeməsin») modeldədir və qalır.
+     *
+     * @return array{receivable: float, overdue: float}
+     */
     private function portfolio(): array
     {
-        // Servisin daxili memo keşi var — hər ssenaridə təzə nüsxə lazımdır.
-        return $this->inStudio(fn () => (new ProfitabilityService)->portfolio());
+        return $this->inStudio(function (): array {
+            $open = fn () => Invoice::query()
+                ->whereHas('project')
+                ->whereIn('status', ['issued', 'sent', 'partially_paid', 'overdue']);
+
+            return [
+                'receivable' => round((float) $open()->selectRaw('COALESCE(SUM(total - paid_amount), 0) as r')->value('r'), 2),
+                'overdue' => round((float) $open()
+                    ->whereNotNull('due_date')
+                    ->whereDate('due_date', '<', today())
+                    ->selectRaw('COALESCE(SUM(total - paid_amount), 0) as r')
+                    ->value('r'), 2),
+            ];
+        });
     }
 
     // =====================================================================
@@ -222,7 +241,7 @@ class InvoiceIntegrityFixTest extends TestCase
         }
 
         $revenue = $this->inStudio(
-            fn () => (new ProfitabilityService)->forProject($this->studio->project->fresh())['revenue']
+            fn () => app(FinanceSummary::class)->forMonth(now())['received']
         );
 
         $this->assertSame(1000.0, $revenue);

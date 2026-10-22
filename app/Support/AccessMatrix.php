@@ -176,12 +176,7 @@ class AccessMatrix
             return ['levels' => [], 'own' => true];
         }
 
-        // The tenant is part of the key: roles resolve per studio (a studio's own
-        // copy shadows the platform-wide row), so caching on the role alone would
-        // serve studio A's matrix to studio B inside one process — which the
-        // automation tick does routinely, looping every studio in a single run.
-        $key = 't:'.($user->tenant_id ?? 0).'|'
-            .($user->role_id ? 'id:'.$user->role_id : 'enum:'.($user->role?->value ?? 'none'));
+        $key = $user->role_id ? 'id:'.$user->role_id : 'enum:'.($user->role?->value ?? 'none');
 
         if (isset(self::$cache[$key])) {
             return self::$cache[$key];
@@ -189,15 +184,12 @@ class AccessMatrix
 
         // `active` is honoured: the RoleResource toggle used to change nothing,
         // so deactivating a role left every grant it carried fully live.
-        // The custom role must belong to this user's studio (or be a platform-wide
-        // row). A role_id pointing at ANOTHER studio's custom role used to grant
-        // its levels outright — the shortest path to cross-studio privileges.
-        $role = null;
-        if ($user->role_id) {
-            $role = Role::forTenant($user->tenant_id)->where('id', $user->role_id)->first();
-        }
-        if (! $role && $user->role) {
-            $role = Role::forTenant($user->tenant_id)->where('key', $user->role->value)->first();
+        $role = Role::effectiveFor($user);
+
+        // Təyin olunmuş rol sətri yoxdur (bazadan silinib): baza roluna və ya
+        // sabit matrisə DÜŞMÜR — hüquq bağlanır.
+        if ($role === null && $user->role_id !== null) {
+            return self::$cache[$key] = ['levels' => [], 'own' => true];
         }
 
         // Deactivating a role REVOKES it. Filtering `active` inside the lookup

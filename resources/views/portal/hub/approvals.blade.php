@@ -31,6 +31,12 @@
                         @if ($approval->note)
                             <p class="mt-2 line-clamp-3 whitespace-pre-line text-[14px] text-black/60">{{ $approval->note }}</p>
                         @endif
+                        @if ($approval->approvable instanceof \App\Models\ProcurementFile && $approval->project_id)
+                            <a href="{{ route('portal.procurement', $approval->project_id) }}#procurement-file-{{ $approval->approvable->id }}"
+                                class="mt-2 inline-flex items-center gap-1 text-[13px] font-semibold text-ink underline">
+                                {{ t('portal.approval_open_file') }}
+                            </a>
+                        @endif
                     </div>
 
                     <div class="flex items-center gap-2">

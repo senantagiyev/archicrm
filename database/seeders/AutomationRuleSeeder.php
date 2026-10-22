@@ -6,7 +6,8 @@ use App\Models\AutomationRule;
 use Illuminate\Database\Seeder;
 
 /**
- * Seeds the full Əlavə B catalog (41 rules). Idempotent by `code` — re-running
+ * Seeds the Əlavə B catalog (41 rules minus 23/24/31 — «Satınalma» and «Vaxt uçotu»
+ * modules were removed on 2026-10-22). Idempotent by `code` — re-running
  * refreshes name/trigger/priority but preserves each rule's `enabled` toggle so an
  * admin's on/off choice survives redeploys.
  */
@@ -38,15 +39,12 @@ class AutomationRuleSeeder extends Seeder
             ['rule-20', 'Kilidli obyekti redaktə cəhdi', 'Blokla, Change Request yaratmağı təklif et', 'critical'],
             ['rule-21', 'Change Request təsdiqlənib', 'Yeni versiya, tapşırıqlar, son tarix/contract_value recalc, procurement yenilə', 'high'],
             ['rule-22', 'Seçim (selection) təsdiqlənib', 'ProcurementItem yarat', 'high'],
-            ['rule-23', 'Satınalma sifarişi yerləşdirilib', 'Çatdırılma (delivery) milestone yarat', 'high'],
-            ['rule-24', 'Çatdırılma gecikib', 'Satınalma (procurement) alert', 'medium'],
             ['rule-25', 'Smeta/komplektasiya pozisiyası dəyişib', 'Layihə səviyyəsində totals-ı yenidən hesabla', 'high'],
             ['rule-26', 'Hesab-fakturanın ödəniş tarixi çatıb', 'Müştəriyə xatırlatma', 'critical'],
             ['rule-27', 'Hesab-faktura gecikib', 'Mühasibə + PM-ə alert', 'critical'],
             ['rule-28', 'Ödəniş yaradılıb/dəyişib', 'Mühasibə bildiriş', 'high'],
             ['rule-29', 'Ödəniş alınıb', 'Hesab-fakturanı yenilə (statusu/qalıq)', 'critical'],
             ['rule-30', 'Faktiki büdcə planı aşıb', 'Rəhbərliyə alert', 'high'],
-            ['rule-31', 'Vaxt istifadəsi həddi keçib', 'Profitability (rentabellik) alert', 'medium'],
             ['rule-32', 'Final approval', 'Final package yarat', 'high'],
             ['rule-33', 'Layihə tamamlanıb', 'Final hesab-faktura yarat', 'high'],
             ['rule-34', 'Final ödəniş alınıb', 'Handover (təhvil) workflow-nu başlat', 'high'],

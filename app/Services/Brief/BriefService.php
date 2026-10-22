@@ -43,8 +43,7 @@ class BriefService
      */
     public function forProject(Project $project): Brief
     {
-        // Studiya sistem defoltunu redaktə edibsə (nüsxə), yeni brif nüsxə ilə açılır.
-        $default = BriefTemplate::defaultFor($project->tenant_id);
+        $default = BriefTemplate::default();
 
         $brief = Brief::query()->where('project_id', $project->id)->latest('id')->first()
             ?? Brief::create(['project_id' => $project->id, 'brief_template_id' => $default?->id]);

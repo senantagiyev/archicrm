@@ -17,7 +17,7 @@ class EditBriefTemplate extends EditRecord
         return [
             BriefTemplateResource::sendToProjectAction(),
             Actions\DeleteAction::make()
-                ->label(fn () => $this->getRecord()->isFork() ? 'Sistem versiyasına qayıt' : 'Sil')
+                ->label('Sil')
                 ->requiresConfirmation()
                 ->modalDescription(fn () => BriefTemplateResource::deleteDescription($this->getRecord())),
         ];
@@ -25,14 +25,11 @@ class EditBriefTemplate extends EditRecord
 
     public function getSubheading(): ?string
     {
-        $record = $this->getRecord();
-
-        if (! $record->isFork()) {
+        if (! $this->getRecord()->isSystem()) {
             return null;
         }
 
-        return 'Bu, «'.($record->forkedFrom?->getTranslation('name', 'az') ?? 'sistem şablonu')
-            .'» şablonunun studiyanıza məxsus versiyasıdır. Dəyişikliklər yalnız sizin studiyaya aiddir; orijinal şablonla göndərilmiş briflərə təsir etmir.';
+        return 'Bu, sistem şablonudur. Dəyişikliklər birbaşa bu şablona yazılır; artıq göndərilmiş briflərin cavabları qorunur.';
     }
 
     /** Tərcümə massivi formada düz mətndir. */

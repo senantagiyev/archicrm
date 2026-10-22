@@ -14,7 +14,6 @@ use App\Models\Document;
 use App\Models\Payment;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -33,14 +32,11 @@ class FinanceResourcesTest extends TestCase
 
     private StudioWorld $alpha;
 
-    private StudioWorld $beta;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->alpha = StudioWorld::make('alpha');
-        $this->beta = StudioWorld::make('beta');
     }
 
     private function asStaff(string $role, ?StudioWorld $world = null): User
@@ -50,7 +46,6 @@ class FinanceResourcesTest extends TestCase
 
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($world->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
@@ -58,10 +53,10 @@ class FinanceResourcesTest extends TestCase
 
     private function inAlpha(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->alpha->tenant->id, $callback);
+        return value($callback);
     }
 
-    public function test_payments_list_only_the_own_studio_and_filter_by_project(): void
+    public function test_payments_list_and_filter_by_project(): void
     {
         $other = $this->inAlpha(fn () => $this->alpha->otherProject->payments()->create([
             'title' => 'İkinci layihə avansı', 'amount' => 300, 'status' => 'pending',
@@ -71,14 +66,13 @@ class FinanceResourcesTest extends TestCase
 
         Livewire::test(ListPayments::class)
             ->assertCanSeeTableRecords([$this->alpha->payment, $other])
-            ->assertCanNotSeeTableRecords([$this->beta->payment])
             ->assertSee($this->alpha->project->name)
             ->filterTable('project_id', $this->alpha->otherProject->id)
             ->assertCanSeeTableRecords([$other])
             ->assertCanNotSeeTableRecords([$this->alpha->payment]);
     }
 
-    public function test_smeta_lists_only_the_own_studio_filters_by_project_and_keeps_the_approval_flow(): void
+    public function test_smeta_filters_by_project_and_keeps_the_approval_flow(): void
     {
         Notification::fake();
 
@@ -90,7 +84,6 @@ class FinanceResourcesTest extends TestCase
 
         Livewire::test(ListBudgetLines::class)
             ->assertCanSeeTableRecords([$this->alpha->budgetLine, $other])
-            ->assertCanNotSeeTableRecords([$this->beta->budgetLine])
             ->filterTable('project_id', $this->alpha->project->id)
             ->assertCanSeeTableRecords([$this->alpha->budgetLine])
             ->assertCanNotSeeTableRecords([$other])
@@ -135,7 +128,7 @@ class FinanceResourcesTest extends TestCase
 
         Livewire::test(ListContractDocuments::class)
             ->assertCanSeeTableRecords([$this->alpha->clientDocument, $act])
-            ->assertCanNotSeeTableRecords([$this->alpha->internalDocument, $drawing, $this->beta->clientDocument])
+            ->assertCanNotSeeTableRecords([$this->alpha->internalDocument, $drawing])
             ->filterTable('project_id', $this->alpha->otherProject->id)
             ->assertCanSeeTableRecords([$act])
             ->assertCanNotSeeTableRecords([$this->alpha->clientDocument]);
@@ -162,43 +155,37 @@ class FinanceResourcesTest extends TestCase
         $this->get(route('filament.app.resources.payments.create'))->assertForbidden();
     }
 
-    public function test_another_studios_record_is_not_reachable_by_direct_url(): void
-    {
-        $this->asStaff('owner');
-
-        $this->get(route('filament.app.resources.payments.edit', ['record' => $this->beta->payment]))->assertNotFound();
-        $this->get(route('filament.app.resources.contract-documents.edit', ['record' => $this->beta->clientDocument]))->assertNotFound();
-    }
-
+    /**
+     * Komplektasiya fayl əsaslı oldu (2026-10-22), köhnə pozisiyalar gizlədilir —
+     * ödəniş formasında pozisiya seçimi artıq yoxdur. Köhnə bağlantılar üçün
+     * model qoruması qalır: ödəniş yalnız öz layihəsinin pozisiyasına bağlana bilər.
+     */
     public function test_a_payment_can_be_linked_only_to_its_own_projects_procurement_item(): void
     {
         $this->asStaff('accountant');
 
         Livewire::test(CreatePayment::class)
-            ->fillForm([
+            ->assertSchemaComponentDoesNotExist('procurement_item_id');
+
+        try {
+            $this->inAlpha(fn () => Payment::create([
                 'project_id' => $this->alpha->otherProject->id,
                 'title' => 'Yanlış pozisiya',
                 'amount' => 100,
-                'status' => 'pending',
                 'procurement_item_id' => $this->alpha->procurementItem->id,
-            ])
-            ->call('create')
-            ->assertHasFormErrors(['procurement_item_id']);
+            ]));
+            $this->fail('Yad layihənin komplektasiya pozisiyasına bağlanan ödəniş qəbul edildi.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('öz layihəsinin', $exception->getMessage());
+        }
 
-        Livewire::test(CreatePayment::class)
-            ->fillForm([
-                'project_id' => $this->alpha->project->id,
-                'title' => 'Divan ödənişi',
-                'amount' => 100,
-                'status' => 'pending',
-                'procurement_item_id' => $this->alpha->procurementItem->id,
-            ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+        $payment = $this->inAlpha(fn () => Payment::create([
+            'project_id' => $this->alpha->project->id,
+            'title' => 'Divan ödənişi',
+            'amount' => 100,
+            'procurement_item_id' => $this->alpha->procurementItem->id,
+        ]));
 
-        $this->assertSame(
-            $this->alpha->procurementItem->id,
-            $this->inAlpha(fn () => Payment::where('title', 'Divan ödənişi')->value('procurement_item_id')),
-        );
+        $this->assertSame($this->alpha->procurementItem->id, $payment->fresh()->procurement_item_id);
     }
 }

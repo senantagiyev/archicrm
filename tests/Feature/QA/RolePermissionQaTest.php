@@ -8,16 +8,12 @@ use App\Filament\Pages\Attention;
 use App\Filament\Pages\Calendar;
 use App\Filament\Pages\ChatCenter;
 use App\Filament\Pages\Dashboard;
-use App\Filament\Pages\Profitability;
+use App\Filament\Pages\FinanceOverview;
 use App\Filament\Pages\TaskPlanner;
 use App\Filament\Resources\ApprovalResource;
 use App\Filament\Resources\RoleResource;
-use App\Filament\Resources\TenantResource;
 use App\Filament\Resources\TranslationResource;
-use App\Filament\Widgets\CashForecastWidget;
 use App\Filament\Widgets\OwnerStatsOverview;
-use App\Filament\Widgets\PortfolioFinanceStats;
-use App\Filament\Widgets\ProfitabilityWidget;
 use App\Filament\Widgets\UpcomingDeadlinesWidget;
 use App\Models\Approval;
 use App\Models\AutomationRule;
@@ -39,16 +35,12 @@ use App\Models\Project;
 use App\Models\ProjectDecision;
 use App\Models\ProjectFile;
 use App\Models\PunchListIssue;
-use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\SpecificationItem;
 use App\Models\Stage;
-use App\Models\Supplier;
 use App\Models\Task;
-use App\Models\TimeEntry;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -99,10 +91,11 @@ class RolePermissionQaTest extends TestCase
         Domain::Clients->value => [Client::class, Lead::class],
         Domain::Projects->value => [Project::class, ChangeRequest::class, ProjectDecision::class, Meeting::class],
         Domain::Brief->value => [BriefQuestion::class, BriefTemplate::class],
-        Domain::StagesTasks->value => [Task::class, Stage::class, TimeEntry::class, PunchListIssue::class],
+        // TimeEntry / PurchaseOrder / Supplier: modullar 2026-10-22-də silindi, policy yoxdur.
+        Domain::StagesTasks->value => [Task::class, Stage::class, PunchListIssue::class],
         Domain::FilesDocuments->value => [Document::class, ProjectFile::class, Deliverable::class, DiaryEntry::class],
         Domain::Budget->value => [BudgetLine::class],
-        Domain::Procurement->value => [ProcurementItem::class, PurchaseOrder::class, Supplier::class, SpecificationItem::class],
+        Domain::Procurement->value => [ProcurementItem::class, SpecificationItem::class],
         Domain::Payments->value => [Payment::class, Invoice::class, Expense::class],
         Domain::OwnerDashboard->value => [AutomationRule::class, User::class],
         Domain::Analytics->value => [],
@@ -274,6 +267,10 @@ class RolePermissionQaTest extends TestCase
         // Avtomatlaşdırma qaydaları yalnız seeder-dən gəlir (AutomationRulePolicy:26).
         'owner|owner_dashboard|AutomationRule|create',
         'procurement|projects|Project|create',
+        // Ofis xərcləri (2026-10-22) layihəyə bağlı deyil: «yalnız öz layihələri»
+        // rolu (menecerin Ödənişlər = Baxış icazəsi öz layihələri üzrədir) onları
+        // görmür (ExpensePolicy::officeLevel).
+        'project_manager|payments|Expense|viewAny',
         'visualizer|projects|Project|create',
         // Brif konstruktoru gələndən sonra `BriefQuestion|create` və
         // `BriefTemplate|create` artıq matrisə UYĞUNDUR: Brif = Tam olan rol
@@ -399,7 +396,7 @@ class RolePermissionQaTest extends TestCase
 
         [$foreignStage] = $this->buildOtherProjectRecords();
 
-        $foreignTask = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Task::create([
+        $foreignTask = value(fn () => Task::create([
             'project_id' => $this->studio->otherProject->id,
             'stage_id' => $foreignStage->id,
             'title' => 'YAD-LAYIHE-TEYINATI',
@@ -446,14 +443,16 @@ class RolePermissionQaTest extends TestCase
     {
         $pages = [
             'tasks' => ['filament.app.resources.tasks.index', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
-            'task-planner' => ['filament.app.pages.task-planner', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
             'projects' => ['filament.app.resources.projects.index', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
             'brief-questions' => ['filament.app.resources.brief-questions.index', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement']],
-            'time-entries' => ['filament.app.resources.time-entries.index', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
-            'meetings' => ['filament.app.resources.meetings.index', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
+            // «Vaxt uçotu» modulu yoxdur (2026-10-22).
+            'finance-overview' => ['filament.app.pages.maliyye-icmali', ['owner', 'accountant']],
+            // «Görüşlər» modulu yoxdur (2026-10-22) — görüşlər təqvimdədir.
+            'calendar' => ['filament.app.pages.calendar', ['owner', 'project_manager', 'designer', 'visualizer', 'procurement', 'accountant']],
             'automation-rules' => ['filament.app.resources.automation-rules.index', ['owner']],
             'users' => ['filament.app.resources.users.index', ['owner']],
-            'translations' => ['filament.app.resources.translations.index', []],
+            // Tərcümələr idarəetmə hüququdur (Rəhbər paneli = Tam) — studiyalar silindikdən sonra sahibkarındır.
+            'translations' => ['filament.app.resources.translations.index', ['owner']],
             'attention' => ['filament.app.pages.attention', ['owner', 'project_manager', 'accountant']],
             // Razılaşdırma siyahısı: Smeta VƏ YA Komplektasiya oxuma hüququ tələb edir.
             'approvals' => ['filament.app.resources.approvals.index', ['owner', 'project_manager', 'designer', 'procurement', 'accountant']],
@@ -559,14 +558,14 @@ class RolePermissionQaTest extends TestCase
     {
         $this->buildOtherProjectRecords();
 
-        $foreignBudget = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => $this->studio->otherProject
+        $foreignBudget = value(fn () => $this->studio->otherProject
             ->budgetLines()
             ->create([
                 'work_type' => 'YAD-LAYIHE-SETRI', 'unit' => 'm2', 'qty' => 1,
                 'work_price' => 111111, 'material_price' => 0, 'position' => 1,
             ]));
 
-        $foreignApproval = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Approval::create([
+        $foreignApproval = value(fn () => Approval::create([
             'approvable_type' => 'budget_line',
             'approvable_id' => $foreignBudget->id,
             'project_id' => $this->studio->otherProject->id,
@@ -632,7 +631,7 @@ class RolePermissionQaTest extends TestCase
     }
 
     /**
-     * QA TAPINTI [CİDDİ] — DÜZƏLDİLDİ. Əvvəl `Dashboard::recentProjects()` və
+     * QA TAPINTI [CİDDİ] — DÜZƏLDİLDİ. Əvvəl `Dashboard::activeProjects()` və
      * `todayTasks()` sorğuları «yalnız öz layihəsi» qaydasını tətbiq etmirdi və
      * vizualizator/dizayner idarəetmə panelində üzv olmadığı layihənin ADINI,
      * müştərisini və həmin layihənin tapşırıq BAŞLIQLARINI görürdü. Gecikmə
@@ -658,8 +657,8 @@ class RolePermissionQaTest extends TestCase
         $dashboard = new Dashboard;
 
         $this->assertFalse(
-            $dashboard->recentProjects()->contains('id', $this->studio->otherProject->id),
-            'SIZMA: Dashboard::recentProjects() hələ də yad layihəni sadalayır.',
+            $dashboard->activeProjects()->contains('id', $this->studio->otherProject->id),
+            'SIZMA: Dashboard::activeProjects() hələ də yad layihəni sadalayır.',
         );
         $this->assertFalse(
             $dashboard->todayTasks()->contains('id', $foreignTask->id),
@@ -667,7 +666,7 @@ class RolePermissionQaTest extends TestCase
         );
 
         // Vizualizator bu studiyada HEÇ BİR layihənin üzvü deyil — paneli tamam boşdur.
-        $this->assertCount(0, $dashboard->recentProjects());
+        $this->assertCount(0, $dashboard->activeProjects());
         $this->assertCount(0, $dashboard->todayTasks());
 
         $html = $this->actingAs($viz)
@@ -692,7 +691,7 @@ class RolePermissionQaTest extends TestCase
         $designerDashboard = new Dashboard;
 
         $this->assertTrue(
-            $designerDashboard->recentProjects()->contains('id', $this->studio->project->id),
+            $designerDashboard->activeProjects()->contains('id', $this->studio->project->id),
             'Dizayner öz layihəsini idarəetmə panelində itirməməlidir.',
         );
         $this->assertTrue(
@@ -700,7 +699,7 @@ class RolePermissionQaTest extends TestCase
             'Dizayner öz layihəsinin bugünkü tapşırığını itirməməlidir.',
         );
         $this->assertFalse(
-            $designerDashboard->recentProjects()->contains('id', $this->studio->otherProject->id),
+            $designerDashboard->activeProjects()->contains('id', $this->studio->otherProject->id),
             'SIZMA: dizayner panelində yad layihə var.',
         );
 
@@ -710,7 +709,7 @@ class RolePermissionQaTest extends TestCase
         $ownerDashboard = new Dashboard;
 
         $this->assertTrue(
-            $ownerDashboard->recentProjects()->contains('id', $this->studio->otherProject->id),
+            $ownerDashboard->activeProjects()->contains('id', $this->studio->otherProject->id),
             'REQRESSİYA: sahibkar bütün layihələri görməlidir.',
         );
         $this->assertTrue(
@@ -737,12 +736,14 @@ class RolePermissionQaTest extends TestCase
 
         $this->assertFalse(AccessMatrix::allows($user, Domain::Payments, AccessLevel::View));
 
-        foreach ([OwnerStatsOverview::class, PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class] as $widget) {
-            $this->assertFalse(
-                $widget::canView(),
-                "PUL SIZMASI: «{$role}» rolu üçün {$widget} vidjeti göstərilir, halbuki Ödənişlər = Yoxdur.",
-            );
-        }
+        $this->assertFalse(
+            OwnerStatsOverview::canView(),
+            "PUL SIZMASI: «{$role}» rolu üçün OwnerStatsOverview vidjeti göstərilir, halbuki Ödənişlər = Yoxdur.",
+        );
+        $this->assertFalse(
+            FinanceOverview::canAccess(),
+            "PUL SIZMASI: «{$role}» rolu «Maliyyə icmalı»nı açır, halbuki Ödənişlər = Yoxdur.",
+        );
     }
 
     /**
@@ -751,9 +752,8 @@ class RolePermissionQaTest extends TestCase
      * konstruktoru bu beş ekranda ölü idi və iki tərəfə də səhv cavab verirdi.
      *
      * İndi hər vidjet `AccessMatrix`-i oxuyur:
-     *   PortfolioFinanceStats / CashForecastWidget / ProfitabilityWidget
-     *       → Analitika ≥ Baxış VƏ Ödənişlər = Tam (Profitability səhifəsi ilə
-     *         eyni şərt — səhifə açılıb vidjet boş qalmasın);
+     *   FinanceOverview («Maliyyə icmalı», köhnə rentabellik vidjetlərinin yeri)
+     *       → Ödənişlər = Tam VƏ «yalnız öz layihələri» qaydası yoxdur;
      *   OwnerStatsOverview   → Rəhbər paneli ≥ Baxış;
      *   UpcomingDeadlinesWidget → Mərhələ/Tapşırıq = Tam (üstəgəl sətirlər
      *         layihə üzvlüyünə görə süzülür).
@@ -766,7 +766,6 @@ class RolePermissionQaTest extends TestCase
         $this->seed(RoleSeeder::class);
 
         $blocked = Role::create([
-            'tenant_id' => $this->studio->tenant->id,
             'key' => 'arxiv_ishcisi',
             'name' => 'Arxiv işçisi',
             'levels' => [Domain::Projects->value => AccessLevel::View->value],
@@ -792,12 +791,13 @@ class RolePermissionQaTest extends TestCase
             'Xüsusi rol Rəhbər paneli domenini bağlayır.',
         );
 
-        foreach ([PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class, OwnerStatsOverview::class, UpcomingDeadlinesWidget::class] as $widget) {
+        foreach ([OwnerStatsOverview::class, UpcomingDeadlinesWidget::class] as $widget) {
             $this->assertFalse(
                 $widget::canView(),
                 "PUL SIZMASI: {$widget} hələ də `role` sütununa baxır — bloklanmış xüsusi rol onu görür.",
             );
         }
+        $this->assertFalse(FinanceOverview::canAccess(), 'PUL SIZMASI: bloklanmış xüsusi rol «Maliyyə icmalı»nı açır.');
 
         // Əks istiqamət (a): matrisdə maliyyə səlahiyyəti olan xüsusi rol
         // vidjetləri QAZANIR — rol konstruktoru artıq işləyir.
@@ -813,12 +813,8 @@ class RolePermissionQaTest extends TestCase
 
         $this->assertTrue(AccessMatrix::allows($analyst, Domain::Payments, AccessLevel::Full));
 
-        foreach ([PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class, OwnerStatsOverview::class] as $widget) {
-            $this->assertTrue(
-                $widget::canView(),
-                "{$widget} matrisi oxumur: Ödənişlər = Tam verilmiş xüsusi rol onu görmür.",
-            );
-        }
+        $this->assertTrue(OwnerStatsOverview::canView(), 'OwnerStatsOverview matrisi oxumur.');
+        $this->assertTrue(FinanceOverview::canAccess(), '«Maliyyə icmalı» matrisi oxumur: Ödənişlər = Tam verilmiş xüsusi rol onu açmır.');
 
         // Domen ayrıdır: analitikin Mərhələ/Tapşırıq səviyyəsi yoxdur, ona görə
         // mərhələ son tarixləri cədvəli ona AÇILMIR (icazə genişlənmir).
@@ -840,9 +836,7 @@ class RolePermissionQaTest extends TestCase
             UpcomingDeadlinesWidget::canView(),
             'Mərhələ/Tapşırıq = Tam verilmiş xüsusi rol mərhələ cədvəlini görməlidir.',
         );
-        $this->assertFalse(PortfolioFinanceStats::canView(), 'PUL SIZMASI: koordinator portfel maliyyəsini görür.');
-        $this->assertFalse(CashForecastWidget::canView());
-        $this->assertFalse(ProfitabilityWidget::canView());
+        $this->assertFalse(FinanceOverview::canAccess(), 'PUL SIZMASI: koordinator portfel maliyyəsini görür.');
         $this->assertFalse(OwnerStatsOverview::canView());
 
         // Standart rollar dəyişmir: layihə menecerinin Analitika = Baxış icazəsi
@@ -851,16 +845,17 @@ class RolePermissionQaTest extends TestCase
         $this->actingAs($pm);
 
         $this->assertTrue(AccessMatrix::allows($pm, Domain::Analytics, AccessLevel::View));
-        $this->assertFalse(PortfolioFinanceStats::canView(), 'PUL SIZMASI: layihə meneceri portfel maliyyəsini görür.');
+        $this->assertFalse(FinanceOverview::canAccess(), 'PUL SIZMASI: layihə meneceri portfel maliyyəsini görür.');
         $this->assertFalse(OwnerStatsOverview::canView(), 'Layihə menecerinin Rəhbər paneli domeni Yoxdur-dur.');
         $this->assertTrue(UpcomingDeadlinesWidget::canView(), 'PM-in Mərhələ/Tapşırıq = Tam səlahiyyəti var.');
 
         // Sahibkar hər beşini saxlayır.
         $this->actingAs($this->studio->user('owner'));
 
-        foreach ([PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class, OwnerStatsOverview::class, UpcomingDeadlinesWidget::class] as $widget) {
+        foreach ([OwnerStatsOverview::class, UpcomingDeadlinesWidget::class] as $widget) {
             $this->assertTrue($widget::canView(), "REQRESSİYA: sahibkar {$widget} vidjetini itirdi.");
         }
+        $this->assertTrue(FinanceOverview::canAccess(), 'REQRESSİYA: sahibkar «Maliyyə icmalı»nı itirdi.');
     }
 
     // ---------------------------------------------------------------------
@@ -877,7 +872,6 @@ class RolePermissionQaTest extends TestCase
         $this->assertTrue(AccessMatrix::allows($designer, Domain::Brief, AccessLevel::Full), 'Başlanğıc: dizayner Brif = Tam.');
 
         $narrow = Role::create([
-            'tenant_id' => $this->studio->tenant->id,
             'key' => 'dar_rol', 'name' => 'Dar rol',
             'levels' => [Domain::Brief->value => AccessLevel::View->value],
             'own_projects_only' => true, 'is_system' => false, 'active' => true,
@@ -904,7 +898,6 @@ class RolePermissionQaTest extends TestCase
         $this->seed(RoleSeeder::class);
 
         $role = Role::create([
-            'tenant_id' => $this->studio->tenant->id,
             'key' => 'kesh_testi', 'name' => 'Keş testi',
             'levels' => [Domain::Payments->value => AccessLevel::Full->value],
             'own_projects_only' => false, 'is_system' => false, 'active' => true,
@@ -950,29 +943,6 @@ class RolePermissionQaTest extends TestCase
             'Deaktiv rol hələ də icazə verir.',
         );
         $this->assertFalse($user->fresh()->can('viewAny', Payment::class));
-    }
-
-    public function test_a_role_id_pointing_at_another_studio_grants_nothing(): void
-    {
-        $this->seed(RoleSeeder::class);
-
-        $other = StudioWorld::make('yadstudiya');
-
-        $foreignRole = Role::create([
-            'tenant_id' => $other->tenant->id,
-            'key' => 'yad_super', 'name' => 'Yad super rol',
-            'levels' => array_fill_keys(array_map(fn (Domain $d) => $d->value, Domain::cases()), AccessLevel::Full->value),
-            'own_projects_only' => false, 'is_system' => false, 'active' => true,
-        ]);
-
-        $victim = $this->studio->user('visualizer');
-        $victim->forceFill(['role_id' => $foreignRole->id])->save();
-        AccessMatrix::flushCache();
-
-        $this->assertFalse(
-            AccessMatrix::allows($victim->fresh(), Domain::Payments, AccessLevel::View),
-            'STUDİYALARARASI SIZMA: başqa studiyanın rolu icazə verdi.',
-        );
     }
 
     // ---------------------------------------------------------------------
@@ -1058,7 +1028,7 @@ class RolePermissionQaTest extends TestCase
         // bazaya düşmür, yəni «defolt hər şeyə icazə» riski YOXDUR.
         $this->expectException(QueryException::class);
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => User::create([
+        value(fn () => User::create([
             'name' => 'Rolsuz', 'email' => 'rolsuz@rolqa.test', 'password' => 'secret123',
             'role' => null, 'is_active' => true,
         ]));
@@ -1083,11 +1053,10 @@ class RolePermissionQaTest extends TestCase
         }
 
         $this->assertFalse(RoleResource::canAccess());
-        $this->assertFalse(TenantResource::canAccess());
         $this->assertFalse(TranslationResource::canAccess());
 
         $this->actingAs($orphan);
-        $this->assertFalse(Profitability::canAccess());
+        $this->assertFalse(FinanceOverview::canAccess());
         $this->assertFalse(Attention::canAccess());
         $this->assertFalse(TaskPlanner::canAccess());
     }
@@ -1170,10 +1139,15 @@ class RolePermissionQaTest extends TestCase
             'ClientContactLog',
             'ClientUser',
             'Comment',
+            // «Satınalma» və «Vaxt uçotu» modulları silindi (2026-10-22): modellər
+            // yalnız tarixçə üçün qalır, heç bir panel səthi yoxdur.
+            'PurchaseOrder',
             'Role',
             'Setting',
             'StageTemplate',
             'StageTemplateItem',
+            'Supplier',
+            'TimeEntry',
         ], $withoutPolicy, 'Policy-siz modellərin siyahısı dəyişib — yeni model policy-siz qalıb ola bilər.');
 
         // `Role` policy-siz olduğu üçün yeganə müdafiə xətti resursun gate-idir.
@@ -1188,7 +1162,7 @@ class RolePermissionQaTest extends TestCase
     /** @return array{0: Stage, 1: Task, 2: ProjectFile, 3: BudgetLine, 4: Payment} */
     private function buildOtherProjectRecords(): array
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, function () {
+        return value(function () {
             $other = $this->studio->otherProject;
 
             $stage = $other->stages()->create(['name' => 'Yad mərhələ', 'position' => 1, 'weight' => 1, 'status' => 'in_progress']);
@@ -1223,11 +1197,11 @@ class RolePermissionQaTest extends TestCase
     private function userWithCustomRole(string $key, array $levels, bool $ownOnly, string $baseRole = 'visualizer'): User
     {
         $role = Role::firstOrCreate(
-            ['tenant_id' => $this->studio->tenant->id, 'key' => $key],
+            ['key' => $key],
             ['name' => $key, 'levels' => $levels, 'own_projects_only' => $ownOnly, 'is_system' => false, 'active' => true],
         );
 
-        $user = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => User::create([
+        $user = value(fn () => User::create([
             'name' => $key, 'email' => $key.'-'.uniqid().'@rolqa.test', 'password' => 'secret123',
             'role' => $baseRole, 'role_id' => $role->id, 'is_active' => true,
         ]));

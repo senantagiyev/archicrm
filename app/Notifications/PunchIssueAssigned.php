@@ -2,7 +2,7 @@
 
 namespace App\Notifications;
 
-use App\Filament\Resources\ProjectResource\RelationManagers\PunchListRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\PunchListIssue;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
@@ -83,7 +83,7 @@ class PunchIssueAssigned extends Notification implements ShouldQueue
     private function url(): ?string
     {
         return $this->issue->project
-            ? PunchListRelationManager::urlFor($this->issue->project)
+            ? SupervisionRelationManager::urlFor($this->issue->project)
             : null;
     }
 }

@@ -42,12 +42,16 @@
                         <td class="px-5 py-4 text-black/70">{{ $payment->due_date?->format('d.m.Y') ?? '—' }}</td>
                         <td class="px-5 py-4 text-black/70">{{ $payment->paid_at?->format('d.m.Y') ?? '—' }}</td>
                         <td class="px-5 py-4">
+                            {{-- Status tarixdən çıxarılır (Payment::effectiveStatus): gecə
+                                 əmri işləməmiş «Gözlənilir» qalmış gecikmiş ödəniş də
+                                 müştəriyə «Gecikib» kimi görünür — heyətin ekranı ilə eyni. --}}
+                            @php($status = $payment->effectiveStatus())
                             <span @class([
                                 'rounded-pill px-3 py-1 text-helper font-medium',
-                                'bg-ok-soft text-ok' => $payment->status === \App\Enums\PaymentStatus::Paid,
-                                'bg-warn-soft text-warn' => $payment->status === \App\Enums\PaymentStatus::Pending,
-                                'bg-error-soft text-error' => $payment->status === \App\Enums\PaymentStatus::Overdue,
-                            ])>{{ $payment->status->translatedLabel() }}</span>
+                                'bg-ok-soft text-ok' => $status === \App\Enums\PaymentStatus::Paid,
+                                'bg-warn-soft text-warn' => $status === \App\Enums\PaymentStatus::Pending,
+                                'bg-error-soft text-error' => $status === \App\Enums\PaymentStatus::Overdue,
+                            ])>{{ $status->translatedLabel() }}</span>
                         </td>
                     </tr>
                 @empty

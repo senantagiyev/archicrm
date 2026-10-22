@@ -19,7 +19,6 @@ use App\Models\User;
 use App\Services\Brief\BriefRiskDetector;
 use App\Services\Brief\BriefService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -384,7 +383,7 @@ class BriefAdminTest extends TestCase
         auth()->guard('web')->logout();
         $this->app['auth']->forgetGuards();
 
-        $this->inTenant($studio->tenant->id, fn () => BriefFixture::present($studio->project));
+        $this->inStudio(fn () => BriefFixture::present($studio->project));
 
         $this->actingAs($studio->portalUser, 'customer')
             ->get(route('portal.brief.section', [$studio->project, BriefSection::where('key', 'aesthetics')->firstOrFail()]))
@@ -483,17 +482,18 @@ class BriefAdminTest extends TestCase
             ->assertHasNoFormErrors();
     }
 
-    /** Sual bankında YARATMA və SİLMƏ heç bir rola açıq deyil — bank git-dədir. */
-    public function test_nobody_can_create_or_delete_a_brief_question_from_the_panel(): void
+    /**
+     * «Brif şəkilləri» ekranı sual YARATMIR — suallar şablonun konstruktorunda
+     * qurulur (sistem şablonu da birbaşa redaktə olunur, bax SystemBriefTemplateEditTest).
+     */
+    public function test_the_image_bank_screen_never_creates_a_question(): void
     {
         $this->seed(BriefQuestionBankSeeder::class);
         $owner = $this->asStaff('owner', 'qa2-crud@test.az');
         $question = $this->residentialQuestion('color_combinations');
 
         $this->assertFalse(BriefQuestionResource::canCreate());
-        $this->assertFalse(BriefQuestionResource::canDelete($question));
-        $this->assertFalse($owner->can('create', BriefQuestion::class));
-        $this->assertFalse($owner->can('delete', $question));
+        $this->assertTrue($owner->can('update', $question));
 
         $this->assertArrayNotHasKey('create', BriefQuestionResource::getPages());
 
@@ -546,7 +546,7 @@ class BriefAdminTest extends TestCase
         $studio = $this->seededStudio('tpl-broken');
         $quick = BriefTemplate::where('key', 'quick')->firstOrFail();
 
-        $brief = $this->inTenant($studio->tenant->id, fn () => BriefFixture::present($studio->project));
+        $brief = $this->inStudio(fn () => BriefFixture::present($studio->project));
         $before = $brief->brief_template_id;
         $this->assertNotSame($quick->id, $before, 'Başlanğıc şablon Premium olmalıdır.');
 
@@ -584,7 +584,7 @@ class BriefAdminTest extends TestCase
     public function test_a_view_only_role_cannot_see_or_invoke_the_template_switch_action(): void
     {
         $studio = $this->seededStudio('tpl-perm');
-        $this->inTenant($studio->tenant->id, fn () => BriefFixture::present($studio->project));
+        $this->inStudio(fn () => BriefFixture::present($studio->project));
 
         // Komplektasiya işçisi: Brief = View, layihənin üzvüdür.
         $procurement = $studio->staff['procurement'];
@@ -610,7 +610,7 @@ class BriefAdminTest extends TestCase
         // Gizlətmək kifayət deyil: düymənin olmaması Livewire sorğusunu
         // bloklamır, ona görə əməliyyatın ÖZÜ də işləməməlidir.
         $quick = BriefTemplate::where('key', 'quick')->firstOrFail();
-        $brief = $this->inTenant($studio->tenant->id, fn () => BriefFixture::present($studio->project));
+        $brief = $this->inStudio(fn () => BriefFixture::present($studio->project));
         $before = $brief->brief_template_id;
 
         try {
@@ -634,7 +634,6 @@ class BriefAdminTest extends TestCase
         $this->actingAs($user);
         Filament::setCurrentPanel('admin');
         AccessMatrix::flushCache();
-        app(TenantContext::class)->set($studio->tenant->id);
 
         return Livewire::test(BriefAnswersRelationManager::class, [
             'ownerRecord' => $studio->project,
@@ -655,7 +654,7 @@ class BriefAdminTest extends TestCase
         $quick = BriefTemplate::where('key', 'quick')->firstOrFail();
         $premium = BriefTemplate::where('key', 'residential')->firstOrFail();
 
-        $brief = $this->inTenant($studio->tenant->id, function () use ($studio, $quick) {
+        $brief = $this->inStudio(function () use ($studio, $quick) {
             $brief = BriefFixture::present($studio->project);
             $brief->forceFill(['brief_template_id' => $quick->id])->save();
 
@@ -670,17 +669,17 @@ class BriefAdminTest extends TestCase
         $service = app(BriefService::class);
 
         // Quick → Premium.
-        $this->inTenant($studio->tenant->id, fn () => $service->switchTemplate($brief->fresh(), $premium));
+        $this->inStudio(fn () => $service->switchTemplate($brief->fresh(), $premium));
 
-        $values = $this->inTenant($studio->tenant->id, fn () => $service->valuesByKey($brief->fresh()));
+        $values = $this->inStudio(fn () => $service->valuesByKey($brief->fresh()));
         $this->assertSame('Bakı, Nizami 1', $values['object_address'] ?? null);
         $this->assertSame('120', $values['total_area_sqm'] ?? null);
         $this->assertSame($premium->id, $brief->fresh()->brief_template_id);
 
         // Premium → Quick: cavablar yenə görünməlidir (köhnə sətirlər saxlanılır).
-        $this->inTenant($studio->tenant->id, fn () => $service->switchTemplate($brief->fresh(), $quick));
+        $this->inStudio(fn () => $service->switchTemplate($brief->fresh(), $quick));
 
-        $back = $this->inTenant($studio->tenant->id, fn () => $service->valuesByKey($brief->fresh()));
+        $back = $this->inStudio(fn () => $service->valuesByKey($brief->fresh()));
         $this->assertSame('Bakı, Nizami 1', $back['object_address'] ?? null, 'Geri keçid cavabı itirməməlidir.');
         $this->assertSame($quick->id, $brief->fresh()->brief_template_id);
     }
@@ -695,7 +694,7 @@ class BriefAdminTest extends TestCase
         $quick = BriefTemplate::where('key', 'quick')->firstOrFail();
         $premium = BriefTemplate::where('key', 'residential')->firstOrFail();
 
-        $brief = $this->inTenant($studio->tenant->id, function () use ($studio, $quick) {
+        $brief = $this->inStudio(function () use ($studio, $quick) {
             $brief = BriefFixture::present($studio->project);
             $brief->forceFill(['brief_template_id' => $quick->id])->save();
 
@@ -708,10 +707,10 @@ class BriefAdminTest extends TestCase
         ]);
 
         $service = app(BriefService::class);
-        $this->inTenant($studio->tenant->id, fn () => $service->recalculateProgress($brief->fresh()));
+        $this->inStudio(fn () => $service->recalculateProgress($brief->fresh()));
         $quickProgress = (int) $brief->fresh()->progress;
 
-        $this->inTenant($studio->tenant->id, fn () => $service->switchTemplate($brief->fresh(), $premium));
+        $this->inStudio(fn () => $service->switchTemplate($brief->fresh(), $premium));
         $premiumProgress = (int) $brief->fresh()->progress;
 
         $this->assertGreaterThan(0, $quickProgress);
@@ -731,7 +730,7 @@ class BriefAdminTest extends TestCase
         $studio = $this->seededStudio('lock');
         $brief = $this->answer($studio, ['object_address' => 'Bakı, Nizami 1']);
 
-        $this->inTenant($studio->tenant->id, function () use ($studio, $brief) {
+        $this->inStudio(function () use ($studio, $brief) {
             $service = app(BriefService::class);
             $service->submit($brief);
 
@@ -750,7 +749,7 @@ class BriefAdminTest extends TestCase
         $this->assertSame(1, $reopened->answers()->count(), 'Cavablar silinməməlidir.');
 
         // Kilidli brifi ikinci dəfə göndərmək heç nə etməməlidir (erkən qayıdış).
-        $this->inTenant($studio->tenant->id, function () use ($brief) {
+        $this->inStudio(function () use ($brief) {
             $service = app(BriefService::class);
             $service->submit($brief->fresh());
             $versions = $brief->fresh()->versions()->count();
@@ -766,12 +765,10 @@ class BriefAdminTest extends TestCase
         $studio = $this->seededStudio('tzver');
 
         $first = $this->answer($studio, ['object_address' => 'Bakı 1']);
-        $second = $this->inTenant(
-            $studio->tenant->id,
-            fn () => BriefFixture::present($studio->otherProject),
+        $second = $this->inStudio(fn () => BriefFixture::present($studio->otherProject),
         );
 
-        $this->inTenant($studio->tenant->id, function () use ($first, $second) {
+        $this->inStudio(function () use ($first, $second) {
             $service = app(BriefService::class);
 
             $this->assertStringContainsString('v1', $service->buildTechnicalSpec($first)->title);
@@ -790,7 +787,7 @@ class BriefAdminTest extends TestCase
         $studio = $this->seededStudio('prio');
         $brief = $this->answer($studio, ['has_measurement_plan' => 'no']);
 
-        $row = $this->inTenant($studio->tenant->id, fn () => app(BriefService::class)
+        $row = $this->inStudio(fn () => app(BriefService::class)
             ->answerPriorities($brief->fresh())
             ->first(fn (array $r) => $r['question']->key === 'has_measurement_plan'));
 
@@ -885,7 +882,7 @@ class BriefAdminTest extends TestCase
             'pet_zone_needs' => 'Caynaq itiləyən lazımdır',
         ]);
 
-        $shown = $this->inTenant($studio->tenant->id, fn () => $service->sectionMap($brief->fresh()))
+        $shown = $this->inStudio(fn () => $service->sectionMap($brief->fresh()))
             ->firstWhere(fn ($e) => $e['section']->key === 'about_you');
 
         $this->assertTrue(
@@ -898,13 +895,13 @@ class BriefAdminTest extends TestCase
         $this->assertStringContainsString('Caynaq itiləyən lazımdır', $html);
 
         // Müştəri fikrini dəyişir: «heyvan yoxdur».
-        $this->inTenant($studio->tenant->id, function () use ($brief) {
+        $this->inStudio(function () use ($brief) {
             $brief->answers()
                 ->where('brief_question_id', $this->residentialQuestion('has_pets')->id)
                 ->update(['value' => json_encode('0')]);
         });
 
-        $hidden = $this->inTenant($studio->tenant->id, fn () => $service->sectionMap($brief->fresh()))
+        $hidden = $this->inStudio(fn () => $service->sectionMap($brief->fresh()))
             ->firstWhere(fn ($e) => $e['section']->key === 'about_you');
 
         $this->assertSame(
@@ -945,7 +942,7 @@ class BriefAdminTest extends TestCase
         $this->assertSame(1, $brief->fresh()->answers()->count(), 'Cavab itməməlidir.');
         $this->assertSame(
             'Bakı, Nizami 1',
-            $this->inTenant($studio->tenant->id, fn () => app(BriefService::class)->valuesByKey($brief->fresh()))['object_address'] ?? null,
+            $this->inStudio(fn () => app(BriefService::class)->valuesByKey($brief->fresh()))['object_address'] ?? null,
         );
 
         // Bölmə açarları qlobal unikaldır — təkrar açar olmamalıdır.
@@ -997,7 +994,7 @@ class BriefAdminTest extends TestCase
         $this->assertNotNull($answer->fresh(), 'Deaktiv bölmənin cavabı qalmalıdır.');
 
         // Sehrbazda görünməməlidir.
-        $keys = $this->inTenant($studio->tenant->id, fn () => app(BriefService::class)
+        $keys = $this->inStudio(fn () => app(BriefService::class)
             ->sectionMap($brief->fresh())
             ->map(fn ($e) => $e['section']->key));
 
@@ -1006,40 +1003,6 @@ class BriefAdminTest extends TestCase
 
     // ─────────────────────── 8. ÇOX-KİRAYƏÇİLİK ───────────────────────
 
-    /**
-     * Studiya A-nın brifi studiya B üçün NƏ sorğuda, NƏ panel ekranında
-     * əlçatan olmamalıdır. Sual bankı qəsdən qlobaldır (git-dəki kataloq),
-     * brif özü isə kirayəçiyə bağlıdır.
-     */
-    public function test_a_brief_of_another_studio_is_invisible_and_unreachable(): void
-    {
-        $this->seed(BriefQuestionBankSeeder::class);
-        Storage::fake('public');
-
-        $a = StudioWorld::make('ten-a');
-        $b = StudioWorld::make('ten-b');
-
-        $briefA = $this->inTenant($a->tenant->id, fn () => BriefFixture::present($a->project));
-
-        // Sorğu qatı: B kontekstində A-nın brifi görünmür.
-        $this->inTenant($b->tenant->id, function () use ($briefA) {
-            $this->assertNull(Brief::find($briefA->id), 'Kirayəçi qlobal scope-u A-nın brifini gizlətməlidir.');
-            $this->assertSame(0, Brief::whereKey($briefA->id)->count());
-        });
-
-        // Panel qatı: B-nin sahibkarı A-nın layihəsinin brif ekranını açmamalıdır.
-        $this->actingAs($b->staff['owner']);
-        Filament::setCurrentPanel('admin');
-        app(TenantContext::class)->set($b->tenant->id);
-
-        try {
-            $this->get(ProjectResource::getUrl('brief-review', ['record' => $a->project->getKey()]))
-                ->assertNotFound();
-        } finally {
-            app(TenantContext::class)->set(null);
-        }
-    }
-
     /** Öz studiyasının layihəsində brif ekranı açılmalıdır — yuxarıdaki bloklama həddindən artıq olmasın. */
     public function test_the_brief_review_screen_opens_for_the_studios_own_project(): void
     {
@@ -1047,16 +1010,14 @@ class BriefAdminTest extends TestCase
         Storage::fake('public');
 
         $a = StudioWorld::make('ten-own');
-        $this->inTenant($a->tenant->id, fn () => BriefFixture::present($a->project));
+        $this->inStudio(fn () => BriefFixture::present($a->project));
 
         $this->actingAs($a->staff['owner']);
         Filament::setCurrentPanel('admin');
-        app(TenantContext::class)->set($a->tenant->id);
 
         try {
             $this->get(ProjectResource::getUrl('brief-review', ['record' => $a->project->getKey()]))->assertOk();
         } finally {
-            app(TenantContext::class)->set(null);
         }
     }
 
@@ -1107,7 +1068,7 @@ class BriefAdminTest extends TestCase
     /** @param  array<string, mixed>  $byKey */
     private function answer(StudioWorld $studio, array $byKey): Brief
     {
-        return $this->inTenant($studio->tenant->id, function () use ($studio, $byKey) {
+        return $this->inStudio(function () use ($studio, $byKey) {
             $brief = BriefFixture::present($studio->project);
 
             foreach ($byKey as $key => $value) {
@@ -1126,7 +1087,7 @@ class BriefAdminTest extends TestCase
     /** @param  array<string, mixed>  $byKey */
     private function answerOnTemplate(StudioWorld $studio, Brief $brief, BriefTemplate $template, array $byKey): void
     {
-        $this->inTenant($studio->tenant->id, function () use ($brief, $template, $byKey) {
+        $this->inStudio(function () use ($brief, $template, $byKey) {
             foreach ($byKey as $key => $value) {
                 $brief->answers()->create([
                     'brief_question_id' => $this->questionOf($template->key, $key)->id,
@@ -1155,16 +1116,14 @@ class BriefAdminTest extends TestCase
         $studio = StudioWorld::make($slug);
         $brief = $this->answer($studio, $byKey);
 
-        return $this->inTenant(
-            $studio->tenant->id,
-            fn () => array_column(app(BriefRiskDetector::class)->detect($brief->fresh()), 'code'),
+        return $this->inStudio(fn () => array_column(app(BriefRiskDetector::class)->detect($brief->fresh()), 'code'),
         );
     }
 
     /** Texniki tapşırığın HTML-i — PDF-ə getməzdən əvvəlki məzmun. */
     private function renderSpec(Brief $brief): string
     {
-        return $this->inTenant($brief->project->tenant_id, function () use ($brief) {
+        return $this->inStudio(function () use ($brief) {
             $service = app(BriefService::class);
 
             return view('portal.brief.technical-spec', [
@@ -1240,8 +1199,8 @@ class BriefAdminTest extends TestCase
             .(isset($options['items']) && is_array($options['items']) ? ' items('.count($options['items']).')' : '');
     }
 
-    private function inTenant(int $tenantId, callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($tenantId, $callback);
+        return value($callback);
     }
 }

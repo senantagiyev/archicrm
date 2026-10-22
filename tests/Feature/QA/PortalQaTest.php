@@ -14,9 +14,9 @@ use App\Models\Project;
 use App\Models\ProjectFile;
 use App\Notifications\AutomationAlert;
 use App\Notifications\PortalLoginLink;
+use App\Rules\SafeUpload;
 use App\Services\Approvals\ApprovalService;
 use App\Services\Portal\InvitationService;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -56,7 +56,7 @@ class PortalQaTest extends TestCase
 
         $this->studio = StudioWorld::make('portalqa');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->emptyProject = Project::create([
                 'client_id' => $this->studio->client->id,
                 'name' => 'Boş layihə',
@@ -67,10 +67,10 @@ class PortalQaTest extends TestCase
         });
     }
 
-    /** Tenant kontekstində qeyd yaratmaq üçün qısa yol. */
-    private function inTenant(callable $callback): mixed
+    /** Qeyd yaratmaq üçün qısa yol. */
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     /**
@@ -84,7 +84,7 @@ class PortalQaTest extends TestCase
      */
     private function archiveClient(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->client->projects()->update(['status' => ProjectStatus::Archived->value]);
             $this->studio->client->delete();
         });
@@ -277,7 +277,7 @@ class PortalQaTest extends TestCase
 
     public function test_hidden_budget_line_is_absent_from_the_estimate_page_and_from_the_total(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->budgetLines()->create([
                 'work_type' => 'Gizli marja', 'unit' => 'm2', 'qty' => 1,
                 'work_price' => 9999, 'material_price' => 0, 'position' => 2,
@@ -298,7 +298,7 @@ class PortalQaTest extends TestCase
 
     public function test_hidden_budget_line_does_not_leak_through_the_csv_export(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->budgetLines()->create([
                 'work_type' => 'Gizli marja', 'unit' => 'm2', 'qty' => 1,
                 'work_price' => 9999, 'material_price' => 0, 'position' => 2,
@@ -315,57 +315,13 @@ class PortalQaTest extends TestCase
         $this->assertStringContainsStringQuietly('Divar', $csv, 'Açıq sətir CSV-də yoxdur.');
     }
 
-    public function test_procurement_item_hidden_from_the_client_is_not_listed_exported_or_photo_served(): void
-    {
-        Storage::fake('public');
-
-        $hidden = $this->inTenant(function () {
-            // StudioWorld-dəki `procurementItem` `visible_to_client` verilmədən
-            // yaradılır — miqrasiyada default `false`, yəni gizlidir.
-            $item = $this->studio->project->procurementItems()->create([
-                'name' => 'Gizli çilçıraq', 'qty' => 1, 'price' => 5000,
-                'purchase_status' => 'planned', 'visible_to_client' => false,
-                'photo_path' => 'procurement/hidden.jpg',
-            ]);
-
-            $this->studio->project->procurementItems()->create([
-                'name' => 'Açıq stol', 'qty' => 2, 'price' => 100,
-                'purchase_status' => 'planned', 'visible_to_client' => true,
-            ]);
-
-            return $item;
-        });
-
-        Storage::disk('public')->put('procurement/hidden.jpg', 'x');
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement', $this->studio->project));
-
-        $response->assertOk();
-        $response->assertSee('Açıq stol');
-        $response->assertDontSee('Gizli çilçıraq');
-
-        // Cəm yalnız açıq sətirlərdən: 2 × 100 = 200.
-        $this->assertSame(200.0, (float) $response->viewData('totalBeforeDiscount'));
-
-        $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project, $hidden]))
-            ->assertNotFound();
-
-        $csv = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.export', $this->studio->project))
-            ->streamedContent();
-
-        $this->assertStringNotContainsStringQuietly('Gizli çilçıraq', $csv, 'Gizli komplektasiya sətri CSV-yə düşür.');
-    }
-
     public function test_unpublished_diary_entry_is_hidden_in_the_list_and_its_photo_is_not_served(): void
     {
         Storage::fake('public');
         Storage::disk('public')->put('diary/draft.jpg', 'x');
         Storage::disk('public')->put('diary/published.jpg', 'x');
 
-        [$draft, $published] = $this->inTenant(fn () => [
+        [$draft, $published] = $this->inStudio(fn () => [
             $this->studio->project->diaryEntries()->create([
                 'author_user_id' => $this->studio->user('designer')->id,
                 'body' => 'QARALAMA QEYD', 'photos' => ['diary/draft.jpg'], 'published_at' => null,
@@ -413,7 +369,7 @@ class PortalQaTest extends TestCase
             'Əgər `internal` sütunu əlavə olunubsa, portal filtri də yenilənməlidir.'
         );
 
-        $internalish = $this->inTenant(fn () => ChatMessage::create([
+        $internalish = $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->project->id,
             'author_type' => 'user',
             'author_id' => $this->studio->user('project_manager')->id,
@@ -450,7 +406,7 @@ class PortalQaTest extends TestCase
         Storage::disk('public')->put('diary/p.jpg', "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00");
         Storage::disk('public')->put('diary/evil.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->create([
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->create([
             'author_user_id' => $this->studio->user('designer')->id,
             'body' => 'Qeyd', 'photos' => ['diary/p.jpg', 'diary/evil.svg'], 'published_at' => now(),
         ]));
@@ -494,27 +450,8 @@ class PortalQaTest extends TestCase
             'SVG inline verilir — brauzer onu sənəd kimi açır.'
         );
 
-        // 3) Eyni qayda komplektasiya fotosunda da işləyir.
-        $item = $this->inTenant(fn () => $this->studio->project->procurementItems()->create([
-            'name' => 'Açıq stol', 'qty' => 1, 'price' => 10,
-            'purchase_status' => 'planned', 'visible_to_client' => true,
-            'photo_path' => 'diary/p.jpg',
-        ]));
-
-        $itemPhoto = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project, $item]));
-
-        $itemPhoto->assertOk();
-        $this->assertSame(
-            'nosniff',
-            $itemPhoto->headers->get('X-Content-Type-Options'),
-            'Komplektasiya fotosunda `nosniff` başlığı yoxdur.'
-        );
-        $this->assertStringContainsStringQuietly(
-            'image/jpeg',
-            (string) $itemPhoto->headers->get('Content-Type'),
-            'Komplektasiya fotosu ağ siyahılı tiplə verilmir.'
-        );
+        // Komplektasiya fotosu marşrutu 2026-10-22-də çıxarılıb (fayl əsaslı
+        // komplektasiya) — o yoxlama ProcurementFilesTest-ə keçib.
     }
 
     // ---------------------------------------------------------------------
@@ -554,7 +491,7 @@ class PortalQaTest extends TestCase
         Storage::disk('public')->put('diary/p.jpg', 'x');
         Storage::disk('public')->put('chat/att.pdf', '%PDF-');
 
-        [$entry, $message, $item] = $this->inTenant(fn () => [
+        [$entry, $message] = $this->inStudio(fn () => [
             $this->studio->project->diaryEntries()->create([
                 'author_user_id' => $this->studio->user('designer')->id,
                 'body' => 'Qeyd', 'photos' => ['diary/p.jpg'], 'published_at' => now(),
@@ -570,11 +507,6 @@ class PortalQaTest extends TestCase
                 'attachment_mime' => 'application/pdf',
                 'attachment_size' => 6,
             ]),
-            $this->studio->project->procurementItems()->create([
-                'name' => 'Stol', 'qty' => 1, 'price' => 10,
-                'purchase_status' => 'planned', 'visible_to_client' => true,
-                'photo_path' => 'diary/p.jpg',
-            ]),
         ]);
 
         $as = fn () => $this->actingAs($this->studio->secondPortalUser, 'customer');
@@ -583,14 +515,13 @@ class PortalQaTest extends TestCase
         $as()->get(route('portal.documents.download', [$this->studio->project, $this->studio->clientDocument]))->assertNotFound();
         $as()->get(route('portal.diary.photo', [$this->studio->project, $entry, 0]))->assertNotFound();
         $as()->get(route('portal.chat.attachment', [$this->studio->project, $message]))->assertNotFound();
-        $as()->get(route('portal.procurement.photo', [$this->studio->project, $item]))->assertNotFound();
     }
 
     public function test_a_file_id_from_another_project_cannot_be_downloaded_through_my_own_project(): void
     {
         Storage::fake('public');
 
-        $foreignFile = $this->inTenant(fn () => ProjectFile::create([
+        $foreignFile = $this->inStudio(fn () => ProjectFile::create([
             'project_id' => $this->studio->otherProject->id,
             'category' => 'plan',
             'visibility' => FileVisibility::ClientShared->value,
@@ -677,10 +608,10 @@ class PortalQaTest extends TestCase
         $estimate->assertOk();
         $this->assertNotEmpty($estimate->streamedContent());
 
-        $procurement = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.export', $this->emptyProject));
-        $procurement->assertOk();
-        $this->assertNotEmpty($procurement->streamedContent());
+        // Komplektasiya 2026-10-22-dən fayl əsaslıdır: köhnə CSV linki səhifəyə yönləndirir.
+        $this->actingAs($this->studio->portalUser, 'customer')
+            ->get(route('portal.procurement.export', $this->emptyProject))
+            ->assertRedirect(route('portal.procurement', $this->emptyProject));
     }
 
     public function test_the_hub_redirects_to_the_single_project_but_lists_several(): void
@@ -735,7 +666,8 @@ class PortalQaTest extends TestCase
 
         $this->actingAs($this->studio->portalUser, 'customer')
             ->post(route('portal.chat.send', $this->studio->project), [
-                'attachment' => UploadedFile::fake()->create('big.pdf', 10241),
+                // Limit hər yerdə 100 MB-dır (2026-10-22, bənd 3).
+                'attachment' => UploadedFile::fake()->create('big.pdf', SafeUpload::MAX_KILOBYTES + 1),
             ], ['Accept' => 'application/json'])
             ->assertStatus(422);
     }
@@ -778,7 +710,7 @@ class PortalQaTest extends TestCase
     {
         Storage::fake('public');
 
-        $this->inTenant(fn () => ChatMessage::create([
+        $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->project->id,
             'author_type' => 'user',
             'author_id' => $this->studio->user('project_manager')->id,
@@ -823,7 +755,7 @@ class PortalQaTest extends TestCase
 
     public function test_chat_unread_counter_never_includes_another_clients_project(): void
     {
-        $this->inTenant(fn () => ChatMessage::create([
+        $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->otherProject->id,
             'author_type' => 'user',
             'author_id' => $this->studio->user('owner')->id,
@@ -880,7 +812,7 @@ class PortalQaTest extends TestCase
      */
     public function test_an_unknown_variant_key_is_rejected_with_a_validation_error(): void
     {
-        $approval = $this->inTenant(fn () => Approval::create([
+        $approval = $this->inStudio(fn () => Approval::create([
             'approvable_type' => 'budget_line',
             'approvable_id' => $this->studio->budgetLine->id,
             'project_id' => $this->studio->project->id,
@@ -923,7 +855,7 @@ class PortalQaTest extends TestCase
 
     public function test_a_second_approval_for_the_same_row_gets_a_higher_version(): void
     {
-        $second = $this->inTenant(fn () => app(ApprovalService::class)
+        $second = $this->inStudio(fn () => app(ApprovalService::class)
             ->request($this->studio->budgetLine->fresh(), $this->studio->user('project_manager')));
 
         $this->assertGreaterThan(
@@ -942,7 +874,7 @@ class PortalQaTest extends TestCase
 
     public function test_the_payments_tab_shows_every_payment_of_the_project_only(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->payments()->create([
                 'title' => 'İkinci ödəniş', 'amount' => 1234.56,
                 'status' => 'paid', 'due_date' => now()->subWeek(), 'paid_at' => now(),
@@ -966,7 +898,7 @@ class PortalQaTest extends TestCase
 
     public function test_estimate_rounding_is_stable_on_fractional_prices(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->budgetLines()->create([
                 'work_type' => 'Kəsr', 'unit' => 'm2', 'qty' => 3,
                 'work_price' => 0.1, 'material_price' => 0.2, 'position' => 3,
@@ -981,27 +913,9 @@ class PortalQaTest extends TestCase
         $this->assertSame(700.9, round((float) $response->viewData('total'), 2));
     }
 
-    public function test_procurement_discount_math_matches_the_listed_rows(): void
-    {
-        $this->inTenant(function (): void {
-            $this->studio->project->procurementItems()->create([
-                'name' => 'Endirimli kreslo', 'qty' => 2, 'price' => 250,
-                'discount_percent' => 10, 'purchase_status' => 'planned',
-                'visible_to_client' => true,
-            ]);
-        });
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement', $this->studio->project));
-
-        $response->assertOk();
-        $this->assertSame(500.0, (float) $response->viewData('totalBeforeDiscount'));
-        $this->assertSame(450.0, round((float) $response->viewData('totalWithDiscount'), 2));
-    }
-
     public function test_csv_cells_are_protected_against_excel_formula_injection(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->budgetLines()->create([
                 'work_type' => '=cmd|\' /C calc\'!A0', 'unit' => 'm2', 'qty' => 1,
                 'work_price' => 1, 'material_price' => 0, 'position' => 9,
@@ -1156,7 +1070,7 @@ class PortalQaTest extends TestCase
      */
     public function test_an_archived_project_is_read_only_in_the_portal(): void
     {
-        $this->inTenant(fn () => $this->studio->project->update(['status' => ProjectStatus::Archived->value]));
+        $this->inStudio(fn () => $this->studio->project->update(['status' => ProjectStatus::Archived->value]));
 
         // OXU açıqdır.
         $this->actingAs($this->studio->portalUser, 'customer')
@@ -1202,7 +1116,7 @@ class PortalQaTest extends TestCase
      */
     public function test_a_draft_project_is_hidden_from_the_customer(): void
     {
-        $this->inTenant(fn () => $this->emptyProject->update(['status' => ProjectStatus::Draft->value]));
+        $this->inStudio(fn () => $this->emptyProject->update(['status' => ProjectStatus::Draft->value]));
 
         // Görünən yeganə layihə qalır → hub birbaşa ona yönləndirir.
         $this->actingAs($this->studio->portalUser, 'customer')
@@ -1229,7 +1143,7 @@ class PortalQaTest extends TestCase
 
     public function test_a_document_belonging_to_a_soft_deleted_project_is_not_reachable(): void
     {
-        $this->inTenant(fn () => $this->studio->project->delete());
+        $this->inStudio(fn () => $this->studio->project->delete());
 
         $this->actingAs($this->studio->portalUser, 'customer')
             ->get(route('portal.documents', $this->studio->project))
@@ -1308,7 +1222,7 @@ class PortalQaTest extends TestCase
 
     public function test_a_document_id_from_a_foreign_project_is_not_reachable_through_my_project_url(): void
     {
-        $foreign = $this->inTenant(fn () => Document::create([
+        $foreign = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->otherProject->id,
             'type' => DocumentType::Contract->value,
             'title' => 'Yad müqavilə',

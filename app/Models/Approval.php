@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\ApprovalStatus;
-use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\HasOptimisticLock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +13,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Approval extends Model
 {
-    use BelongsToTenant, HasOptimisticLock, LogsActivity;
+    use HasOptimisticLock, LogsActivity;
 
     protected $fillable = [
         'approvable_type', 'approvable_id', 'deliverable_version_id', 'project_id',
@@ -113,6 +112,7 @@ class Approval extends Model
         return match (true) {
             $this->approvable instanceof BudgetLine => 'Smeta: '.$this->approvable->work_type,
             $this->approvable instanceof ProcurementItem => 'Komplektasiya: '.$this->approvable->name,
+            $this->approvable instanceof ProcurementFile => 'Komplektasiya faylı: '.$this->approvable->title,
             $this->approvable instanceof Stage => 'Mərhələ: '.$this->approvable->name,
             $this->approvable instanceof Document => 'Sənəd: '.$this->approvable->title,
             $this->approvable instanceof Deliverable => 'Material: '.$this->approvable->title,

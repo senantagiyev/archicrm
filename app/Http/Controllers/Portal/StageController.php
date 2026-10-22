@@ -20,6 +20,7 @@ class StageController extends Controller
     public function index(int $project)
     {
         $project = $this->clientProject($project);
+        $this->markSectionSeen('stages', $project);
 
         // Məsul şəxs sətirdə göstərilir, ona görə əvvəlcədən yüklənir —
         // əks halda hər mərhələ üçün ayrıca sorğu gedərdi.

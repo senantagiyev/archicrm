@@ -104,7 +104,7 @@ class DeliverablesRelationManager extends RelationManager
                         Forms\Components\FileUpload::make('file_path')
                             ->label('Fayl')
                             ->acceptedFileTypes(['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
-                            ->maxSize(20480)
+                            ->maxSize(SafeUpload::MAX_KILOBYTES)
                             ->rules([SafeUpload::document()])
                             ->disk('public')
                             ->directory('deliverables'),

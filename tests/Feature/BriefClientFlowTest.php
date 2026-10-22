@@ -8,7 +8,6 @@ use App\Models\BriefQuestion;
 use App\Models\BriefSection;
 use App\Models\ChatMessage;
 use App\Services\Brief\BriefService;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -40,7 +39,7 @@ class BriefClientFlowTest extends TestCase
 
         $this->studio = StudioWorld::make('brief-flow');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->brief = BriefFixture::present($this->studio->project);
         });
     }

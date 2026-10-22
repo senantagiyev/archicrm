@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Deliverable;
 use App\Models\DeliverableVersion;
 use App\Services\Design\MaterialService;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -38,7 +37,7 @@ class MaterialsPortalTest extends TestCase
 
         $this->studio = StudioWorld::make('matportal');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $service = app(MaterialService::class);
             $designer = $this->studio->user('designer');
 
@@ -70,7 +69,6 @@ class MaterialsPortalTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
 
         parent::tearDown();
     }
@@ -109,7 +107,7 @@ class MaterialsPortalTest extends TestCase
 
     public function test_unpublishing_hides_the_material_and_its_direct_link(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => app(MaterialService::class)->unpublish($this->material->fresh()));
+        value(fn () => app(MaterialService::class)->unpublish($this->material->fresh()));
 
         $portal = $this->actingAs($this->studio->portalUser, 'customer');
 
@@ -120,7 +118,7 @@ class MaterialsPortalTest extends TestCase
 
     public function test_the_version_sent_for_approval_is_linked_on_the_approvals_page_and_decided_there(): void
     {
-        $approval = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => app(MaterialService::class)
+        $approval = value(fn () => app(MaterialService::class)
             ->sendForApproval($this->material->fresh(), $this->internal, $this->studio->user('project_manager')));
 
         $link = route('portal.materials.download', [$this->studio->project->id, $this->material->id, $this->internal->id, 0]);

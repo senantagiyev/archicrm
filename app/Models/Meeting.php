@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,7 +10,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Meeting extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity;
+    use HasFactory, LogsActivity;
 
     protected $fillable = [
         'project_id', 'title', 'starts_at', 'ends_at', 'participants',

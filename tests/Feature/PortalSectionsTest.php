@@ -11,7 +11,6 @@ use App\Models\DiaryEntry;
 use App\Models\ProjectDecision;
 use App\Models\PunchListIssue;
 use App\Services\Design\MaterialService;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -49,7 +48,7 @@ class PortalSectionsTest extends TestCase
         $this->studio = StudioWorld::make('sections');
         $this->materials = app(MaterialService::class);
 
-        $this->material = $this->inTenant(function (): Deliverable {
+        $this->material = $this->inStudio(function (): Deliverable {
             Storage::disk('public')->put('materials/plan-v1.pdf', '%PDF-1.4');
 
             return $this->materials->create($this->studio->project, [
@@ -64,7 +63,6 @@ class PortalSectionsTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
 
         parent::tearDown();
     }
@@ -124,12 +122,12 @@ class PortalSectionsTest extends TestCase
 
     public function test_the_overview_lists_a_pending_material_approval_with_a_direct_link(): void
     {
-        $approval = $this->inTenant(fn () => $this->materials->sendForApproval(
+        $approval = $this->inStudio(fn () => $this->materials->sendForApproval(
             $this->material->fresh(), $this->material->currentVersion, $this->studio->user('project_manager'), now()->addDays(3),
         ));
 
         // Başqa müştərinin layihəsindəki razılaşdırma — siyahıya düşməməlidir.
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             Storage::disk('public')->put('materials/foreign.pdf', '%PDF-1.4');
             $foreign = $this->materials->create($this->studio->otherProject, [
                 'title' => 'Yad layihənin planı',
@@ -167,7 +165,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_the_feed_shows_client_safe_events_only(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $designer = $this->studio->user('designer');
             $version = $this->material->currentVersion;
 
@@ -218,7 +216,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_a_client_decision_appears_in_the_feed_with_its_version(): void
     {
-        $approval = $this->inTenant(fn () => $this->materials->sendForApproval(
+        $approval = $this->inStudio(fn () => $this->materials->sendForApproval(
             $this->material->fresh(), $this->material->currentVersion, $this->studio->user('project_manager'),
         ));
 
@@ -239,7 +237,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_the_stage_counts_only_published_materials_and_opens_the_filtered_files(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             Storage::disk('public')->put('materials/x.pdf', '%PDF-1.4');
             // Eyni mərhələdə daxili material + mərhələsiz dərc edilmiş material.
             $this->materials->create($this->studio->project, [
@@ -280,7 +278,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_a_foreign_stage_id_in_the_filter_is_ignored(): void
     {
-        $foreignStage = $this->inTenant(fn () => $this->studio->otherProject->stages()->create([
+        $foreignStage = $this->inStudio(fn () => $this->studio->otherProject->stages()->create([
             'name' => 'Yad mərhələ', 'position' => 1, 'weight' => 1, 'status' => 'in_progress',
         ]));
 
@@ -296,7 +294,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_the_client_approves_the_version_right_on_the_material_card(): void
     {
-        $approval = $this->inTenant(fn () => $this->materials->sendForApproval(
+        $approval = $this->inStudio(fn () => $this->materials->sendForApproval(
             $this->material->fresh(), $this->material->currentVersion, $this->studio->user('project_manager'),
         ));
 
@@ -329,7 +327,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_requesting_changes_on_the_card_requires_a_comment(): void
     {
-        $approval = $this->inTenant(fn () => $this->materials->sendForApproval(
+        $approval = $this->inStudio(fn () => $this->materials->sendForApproval(
             $this->material->fresh(), $this->material->currentVersion, $this->studio->user('project_manager'),
         ));
 
@@ -345,7 +343,7 @@ class PortalSectionsTest extends TestCase
     {
         $version = $this->material->currentVersion;
 
-        $this->inTenant(fn () => $this->materials->addComment($version, $this->studio->user('designer'), 'Daxili: ölçünü yoxla', true));
+        $this->inStudio(fn () => $this->materials->addComment($version, $this->studio->user('designer'), 'Daxili: ölçünü yoxla', true));
 
         $this->actingAs($this->studio->portalUser, 'customer')
             ->post(route('portal.materials.comments.store', [$this->studio->project, $this->material->id]), [
@@ -367,7 +365,7 @@ class PortalSectionsTest extends TestCase
 
     public function test_a_comment_cannot_target_an_unpublished_material_or_another_clients_project(): void
     {
-        $internal = $this->inTenant(function (): Deliverable {
+        $internal = $this->inStudio(function (): Deliverable {
             Storage::disk('public')->put('materials/i.pdf', '%PDF-1.4');
 
             return $this->materials->create($this->studio->project, [
@@ -403,46 +401,9 @@ class PortalSectionsTest extends TestCase
 
     // ── Komplektasiya və Müəllif nəzarəti ────────────────────────────────────
 
-    public function test_procurement_shows_client_safe_specification_fields_but_never_the_supplier_cost(): void
-    {
-        $item = $this->inTenant(function () {
-            Storage::disk('public')->put('procurement/attachments/spec.pdf', '%PDF-1.4');
-
-            return $this->studio->project->procurementItems()->create([
-                'name' => 'Divar lampası', 'brand' => 'Flos', 'model' => 'IC W1',
-                'characteristics' => 'Mis, 2700K', 'selection_status' => 'client_review',
-                'qty' => 2, 'price' => 300, 'supplier_cost' => 187.65,
-                'attachments' => ['procurement/attachments/spec.pdf'],
-                'visible_to_client' => true,
-            ]);
-        });
-
-        $portal = $this->actingAs($this->studio->portalUser, 'customer');
-
-        $portal->get(route('portal.procurement', $this->studio->project))
-            ->assertOk()
-            ->assertSee('Flos')
-            ->assertSee('IC W1')
-            ->assertSee('Mis, 2700K')
-            ->assertSee('Baxışınızdadır')
-            ->assertSee(route('portal.procurement.attachment', [$this->studio->project->id, $item->id, 0]), false)
-            ->assertDontSee('187.65');
-
-        $portal->get(route('portal.procurement.attachment', [$this->studio->project->id, $item->id, 0]))->assertOk();
-        $portal->get(route('portal.procurement.attachment', [$this->studio->project->id, $item->id, 5]))->assertNotFound();
-
-        $csv = $portal->get(route('portal.procurement.export', $this->studio->project))->streamedContent();
-        $this->assertStringContainsString('Flos', $csv);
-        $this->assertStringNotContainsString('187.65', $csv);
-
-        $this->actingAs($this->studio->secondPortalUser, 'customer')
-            ->get(route('portal.procurement.attachment', [$this->studio->project->id, $item->id, 0]))
-            ->assertNotFound();
-    }
-
     public function test_supervision_shows_published_visits_and_reports_but_no_punch_issues(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             DiaryEntry::create([
                 'project_id' => $this->studio->project->id, 'kind' => 'visit', 'visited_on' => '2026-10-10',
                 'body' => 'Səfər: elektrik xətləri yoxlanıldı', 'published_at' => now(),
@@ -474,8 +435,8 @@ class PortalSectionsTest extends TestCase
      * @param  callable(): T  $callback
      * @return T
      */
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 }

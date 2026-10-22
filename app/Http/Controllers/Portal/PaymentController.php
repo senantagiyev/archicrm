@@ -13,7 +13,12 @@ class PaymentController extends Controller
     {
         $project = $this->clientProject($project);
 
-        $payments = $project->payments()->orderBy('due_date')->get();
+        // Plan tarixinə görə; tarixsizlər sonda (əvvəl NULL ən yuxarı çıxırdı).
+        $payments = $project->payments()
+            ->orderByRaw('CASE WHEN due_date IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('due_date')
+            ->orderBy('id')
+            ->get();
 
         return view('portal.payments', compact('project', 'payments'));
     }

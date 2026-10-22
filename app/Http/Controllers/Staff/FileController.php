@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Project files are served through here rather than from the public storage
- * symlink. A direct /storage/... URL carried no session, no tenant scope and no
+ * symlink. A direct /storage/... URL carried no session, no policy check and no
  * FileVisibility check, so an "Internal" drawing was readable by anyone holding
  * the link — including a staff member long since removed from the project.
  */

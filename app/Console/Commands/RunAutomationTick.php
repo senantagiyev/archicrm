@@ -5,21 +5,17 @@ namespace App\Console\Commands;
 use App\Enums\ApprovalStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\LeadStatus;
-use App\Enums\PurchaseOrderStatus;
 use App\Enums\StaffRole;
+use App\Filament\Pages\Calendar;
 use App\Models\Approval;
 use App\Models\Invoice;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\Project;
-use App\Models\PurchaseOrder;
-use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\AutomationAlert;
 use App\Services\Automation\AutomationEngine;
-use App\Support\TenantContext;
 use Illuminate\Console\Command;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 
 /**
@@ -34,40 +30,15 @@ class RunAutomationTick extends Command
 
     protected $description = 'Əlavə B üzrə vaxt-əsaslı avtomatlaşdırmaları icra edir (approval/invoice/meeting/brief/büdcə xatırlatmaları)';
 
-    public function handle(AutomationEngine $engine, TenantContext $tenants): int
+    public function handle(AutomationEngine $engine): int
     {
-        // One pass PER STUDIO once there is more than one. The scheduler runs in
-        // CLI, where the tenant scope is inert: a single pass read every studio's
-        // records at once, applied studio A's automation toggles to studio B's
-        // data, and shared one de-duplication ledger between them.
-        //
-        // A single-studio install (including one that never created a second)
-        // keeps the unscoped pass, so rows predating tenancy are still processed.
-        $tenantIds = Tenant::query()->where('active', true)->pluck('id');
-
-        if ($tenantIds->count() < 2) {
-            $sent = $this->tickForCurrentTenant($engine);
-            $this->info("Avtomatlaşdırma tick: {$sent} bildiriş göndərildi.");
-
-            return self::SUCCESS;
-        }
-
-        $sent = 0;
-
-        foreach ($tenantIds as $tenantId) {
-            $sent += $tenants->actingAs($tenantId, function () use ($engine): int {
-                $engine->flush();
-
-                return $this->tickForCurrentTenant($engine);
-            });
-        }
-
+        $sent = $this->tick($engine);
         $this->info("Avtomatlaşdırma tick: {$sent} bildiriş göndərildi.");
 
         return self::SUCCESS;
     }
 
-    private function tickForCurrentTenant(AutomationEngine $engine): int
+    private function tick(AutomationEngine $engine): int
     {
         $sent = 0;
         $sent += $this->approvalReminders($engine);       // rules 16, 17
@@ -76,7 +47,6 @@ class RunAutomationTick extends Command
         $sent += $this->briefReminders($engine);          // rule 12
         $sent += $this->budgetOverrunAlerts($engine);     // rule 30
         $sent += $this->leadSlaAlerts($engine);           // rule 2
-        $sent += $this->deliveryLateAlerts($engine);      // rule 24
 
         return $sent;
     }
@@ -172,7 +142,13 @@ class RunAutomationTick extends Command
             }
 
             if ($r27 && $due->isPast() && ! $due->isToday()) {
-                foreach ($this->financeStaff($invoice) as $user) {
+                foreach ($this->financeStaff() as $user) {
+                    // Layihə meneceri «yalnız öz layihələri» roludur: yad
+                    // layihənin hesab-faktura nömrəsi və tarixi ona getməməlidir.
+                    if (! $user->can('view', $invoice)) {
+                        continue;
+                    }
+
                     $engine->once('rule-27', "invoice:{$invoice->id}:staff:{$user->id}:{$today}", function () use ($user, $invoice, &$count) {
                         $user->notify(new AutomationAlert(
                             'Hesab-faktura gecikib',
@@ -218,7 +194,9 @@ class RunAutomationTick extends Command
                         $meeting->project->manager->notify(new AutomationAlert(
                             'Yaxınlaşan görüş',
                             "\"{$meeting->title}\" görüşünə {$when} qalıb ({$meeting->starts_at->format('d.m.Y H:i')}).",
-                            null,
+                            // Görüşlər yalnız təqvimdə idarə olunur — keçid
+                            // təqvimdə görüşün modalını açır.
+                            Calendar::meetingUrl($meeting, 'app'),
                             ['meeting_id' => $meeting->id, 'project_id' => $meeting->project_id],
                             'rule-39',
                         ));
@@ -283,7 +261,7 @@ class RunAutomationTick extends Command
             ->get();
 
         foreach ($projects as $project) {
-            foreach ($this->owners($project) as $user) {
+            foreach ($this->owners() as $user) {
                 $engine->once('rule-30', "project:{$project->id}:user:{$user->id}:{$period}", function () use ($user, $project, &$count) {
                     $user->notify(new AutomationAlert(
                         'Büdcə aşımı',
@@ -319,7 +297,7 @@ class RunAutomationTick extends Command
             ->get();
 
         foreach ($leads as $lead) {
-            $recipients = $lead->responsible ? collect([$lead->responsible]) : $this->owners($lead);
+            $recipients = $lead->responsible ? collect([$lead->responsible]) : $this->owners();
 
             foreach ($recipients as $user) {
                 $engine->once('rule-2', "lead:{$lead->id}:user:{$user->id}:{$today}", function () use ($user, $lead, &$count) {
@@ -338,85 +316,27 @@ class RunAutomationTick extends Command
         return $count;
     }
 
-    /** Rule 24: purchase order past its expected delivery and not received → procurement alert. */
-    private function deliveryLateAlerts(AutomationEngine $engine): int
+    /** @return Collection<int,User> */
+    private function financeStaff()
     {
-        if (! $engine->isEnabled('rule-24')) {
-            return 0;
-        }
-
-        $today = today()->toDateString();
-        $count = 0;
-
-        $orders = PurchaseOrder::query()
-            ->whereNotNull('expected_delivery')
-            ->whereDate('expected_delivery', '<', today())
-            // Only orders that were actually placed. A draft past its expected
-            // date is not "late delivery" — nobody ever ordered it.
-            ->whereIn('status', [
-                PurchaseOrderStatus::Ordered->value,
-                PurchaseOrderStatus::PartiallyReceived->value,
-            ])
-            ->with('supplier')
-            ->get();
-
-        foreach ($orders as $order) {
-            foreach ($this->procurementStaff($order) as $user) {
-                $engine->once('rule-24', "po:{$order->id}:user:{$user->id}:{$today}", function () use ($user, $order, &$count) {
-                    $user->notify(new AutomationAlert(
-                        'Çatdırılma gecikib',
-                        'Satınalma sifarişi #'.$order->id.' — gözlənilən çatdırılma tarixi keçib ('.$order->expected_delivery->format('d.m.Y').').',
-                        null,
-                        ['purchase_order_id' => $order->id],
-                        'rule-24',
-                    ));
-                    $count++;
-                });
-            }
-        }
-
-        return $count;
-    }
-
-    /**
-     * @param  Model|null  $subject  the record the alert is about; its tenant_id
-     *                               decides which studio's staff may hear about it
-     * @return Collection<int,User>
-     */
-    private function procurementStaff(?Model $subject = null)
-    {
-        return $this->staffFor([StaffRole::Owner->value, StaffRole::Procurement->value], $subject);
+        return $this->staffFor([StaffRole::Owner->value, StaffRole::Accountant->value, StaffRole::ProjectManager->value]);
     }
 
     /** @return Collection<int,User> */
-    private function financeStaff(?Model $subject = null)
+    private function owners()
     {
-        return $this->staffFor(
-            [StaffRole::Owner->value, StaffRole::Accountant->value, StaffRole::ProjectManager->value],
-            $subject,
-        );
-    }
-
-    /** @return Collection<int,User> */
-    private function owners(?Model $subject = null)
-    {
-        return $this->staffFor([StaffRole::Owner->value], $subject);
+        return $this->staffFor([StaffRole::Owner->value]);
     }
 
     /**
-     * The tick runs in CLI, where the tenant scope is inert — so recipients are
-     * narrowed to the subject's studio explicitly. Without this every studio's
-     * owner was alerted about every other studio's invoices, leads and orders.
-     *
      * @param  array<int,string>  $roles
      * @return Collection<int,User>
      */
-    private function staffFor(array $roles, ?Model $subject)
+    private function staffFor(array $roles)
     {
         return User::query()
             ->where('is_active', true)
             ->whereIn('role', $roles)
-            ->when($subject?->tenant_id, fn ($query, $tenantId) => $query->where('tenant_id', $tenantId))
             ->get();
     }
 }

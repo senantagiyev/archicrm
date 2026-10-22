@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\DiaryEntry;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -31,7 +30,7 @@ class DiaryTest extends TestCase
 
         $this->studio = StudioWorld::make('diary');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->published = $this->studio->project->diaryEntries()->create([
                 'author_user_id' => $this->studio->user('designer')->id,
                 'body' => 'Mətbəxdə kafel işi bitdi.',
@@ -109,7 +108,7 @@ class DiaryTest extends TestCase
 
     public function test_the_empty_state_is_shown_when_nothing_is_published(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->published->update(['published_at' => null]);
         });
 
@@ -121,7 +120,7 @@ class DiaryTest extends TestCase
 
     public function test_the_published_scope_excludes_drafts(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $ids = DiaryEntry::published()->pluck('id')->all();
 
             $this->assertContains($this->published->id, $ids);

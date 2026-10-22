@@ -8,6 +8,7 @@ use App\Enums\BriefStatus;
 use App\Enums\ChangeRequestStatus;
 use App\Enums\DeliverableStatus;
 use App\Enums\Domain;
+use App\Enums\ProcurementFileStatus;
 use App\Enums\ProjectRole;
 use App\Enums\PunchIssueStatus;
 use App\Enums\StageStatus;
@@ -21,6 +22,7 @@ use App\Models\ChangeRequest;
 use App\Models\ClientUser;
 use App\Models\Deliverable;
 use App\Models\DeliverableVersion;
+use App\Models\ProcurementFile;
 use App\Models\Project;
 use App\Models\ProjectDecision;
 use App\Models\PunchListIssue;
@@ -130,6 +132,7 @@ class ProjectOverviewService
             ->merge($this->taskActions($project, $user))
             ->merge($this->punchActions($project, $user))
             ->merge($this->deliverableActions($project, $user))
+            ->merge($this->procurementFileActions($project, $user))
             ->merge($this->changeRequestActions($project, $user))
             ->merge($this->briefActions($project, $user))
             ->merge($this->approvalFollowUps($project, $user));
@@ -368,7 +371,7 @@ class ProjectOverviewService
         return match ($entityType) {
             'deliverable', 'deliverable_version', 'document', 'project_file' => 'materials',
             'stage', 'task' => 'stages',
-            'procurement_item', 'specification_item' => 'procurement',
+            'procurement_item', 'procurement_file', 'specification_item' => 'procurement',
             'punch_list_issue', 'diary_entry' => 'supervision',
             'brief' => 'brief',
             default => null,
@@ -510,6 +513,47 @@ class ProjectOverviewService
                 ...$this->due(null),
                 'overdue' => false,
                 'url' => $this->tabUrl($project, 'materials', ['stage' => $deliverable->stage_id]),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Komplektasiya faylları (2026-10-22, bənd 9): müştərinin cavabından sonra
+     * növbə studiyadadır — düzəliş istənibsə yeni versiya, razılaşdırılıbsa
+     * sifariş. Yalnız faylı dəyişə bilənlərə (update) göstərilir.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function procurementFileActions(Project $project, User $user): array
+    {
+        if (! Gate::forUser($user)->allows('viewAny', ProcurementFile::class)) {
+            return [];
+        }
+
+        $probe = new ProcurementFile(['project_id' => $project->id]);
+        $probe->setRelation('project', $project);
+
+        if (! Gate::forUser($user)->allows('update', $probe)) {
+            return [];
+        }
+
+        return ProcurementFile::query()
+            ->where('project_id', $project->id)
+            ->whereIn('status', [ProcurementFileStatus::ChangesRequested->value, ProcurementFileStatus::Approved->value])
+            ->latest('updated_at')
+            ->limit(self::LIST_LIMIT)
+            ->get()
+            ->map(fn (ProcurementFile $file) => [
+                'key' => 'procurement-file-'.$file->id,
+                'kind' => 'Komplektasiya',
+                'action' => $file->status === ProcurementFileStatus::ChangesRequested
+                    ? 'Müştəri düzəliş istəyir — yeni versiya yükləyib göndərin'
+                    : 'Müştəri razılaşdırdı — sifarişi qeyd edin',
+                'title' => $file->title,
+                ...$this->due(null),
+                'overdue' => false,
+                'url' => $this->tabUrl($project, 'procurement'),
             ])
             ->values()
             ->all();

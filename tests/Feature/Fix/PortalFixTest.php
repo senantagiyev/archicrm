@@ -6,7 +6,6 @@ use App\Enums\ApprovalStatus;
 use App\Enums\ProjectStatus;
 use App\Models\Approval;
 use App\Models\DiaryEntry;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\StudioWorld;
@@ -35,14 +34,14 @@ class PortalFixTest extends TestCase
     }
 
     /** @param  callable():mixed  $callback */
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function setProjectStatus(ProjectStatus $status): void
     {
-        $this->inTenant(fn () => $this->studio->project->update(['status' => $status->value]));
+        $this->inStudio(fn () => $this->studio->project->update(['status' => $status->value]));
 
         $this->studio->project->refresh();
     }
@@ -56,7 +55,7 @@ class PortalFixTest extends TestCase
      */
     private function archiveClient(): void
     {
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->client->projects()->update(['status' => ProjectStatus::Archived->value]);
             $this->studio->client->delete();
         });
@@ -106,7 +105,7 @@ class PortalFixTest extends TestCase
 
     private function variantApproval(): Approval
     {
-        return $this->inTenant(fn () => Approval::create([
+        return $this->inStudio(fn () => Approval::create([
             'approvable_type' => 'budget_line',
             'approvable_id' => $this->studio->budgetLine->id,
             'project_id' => $this->studio->project->id,
@@ -266,7 +265,7 @@ class PortalFixTest extends TestCase
         // Siyahı yalnız birdən çox görünən layihə olanda render olunur (bir
         // dənədə portal birbaşa ona yönləndirir), ona görə iki aktiv layihə
         // lazımdır — üçüncüsü isə qaralamadır və siyahıya düşməməlidir.
-        $visible = $this->inTenant(fn () => collect(['Aktiv bir', 'Aktiv iki'])->map(
+        $visible = $this->inStudio(fn () => collect(['Aktiv bir', 'Aktiv iki'])->map(
             fn (string $name) => $this->studio->client->projects()->create([
                 'name' => $name,
                 'type' => 'apartment',
@@ -295,7 +294,7 @@ class PortalFixTest extends TestCase
     {
         Storage::disk('public')->put($path, $contents);
 
-        return $this->inTenant(fn () => $this->studio->project->diaryEntries()->create([
+        return $this->inStudio(fn () => $this->studio->project->diaryEntries()->create([
             'author_user_id' => $this->studio->user('designer')->id,
             'body' => 'Foto qeydi',
             'photos' => [$path],
@@ -333,50 +332,6 @@ class PortalFixTest extends TestCase
 
         $response = $this->actingAs($this->studio->portalUser, 'customer')
             ->get(route('portal.diary.photo', [$this->studio->project->id, $entry->id, 0]));
-
-        $response->assertOk();
-        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
-        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
-        $this->assertStringContainsString('attachment', (string) $response->headers->get('Content-Disposition'));
-    }
-
-    public function test_the_procurement_photo_is_served_with_nosniff(): void
-    {
-        Storage::disk('public')->put(
-            'procurement/fix.png',
-            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
-        );
-
-        $item = $this->inTenant(fn () => $this->studio->project->procurementItems()->create([
-            'name' => 'Fotolu pozisiya', 'qty' => 1, 'price' => 10,
-            'purchase_status' => 'planned', 'visible_to_client' => true,
-            'photo_path' => 'procurement/fix.png',
-        ]));
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project->id, $item->id]));
-
-        $response->assertOk();
-        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
-        $this->assertSame('image/png', $response->headers->get('Content-Type'));
-    }
-
-    public function test_an_svg_procurement_photo_is_not_served_inline(): void
-    {
-        // SVG ağ siyahıda QƏSDƏN yoxdur: içində <script> ola bilər.
-        Storage::disk('public')->put(
-            'procurement/fix.svg',
-            '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
-        );
-
-        $item = $this->inTenant(fn () => $this->studio->project->procurementItems()->create([
-            'name' => 'SVG pozisiya', 'qty' => 1, 'price' => 10,
-            'purchase_status' => 'planned', 'visible_to_client' => true,
-            'photo_path' => 'procurement/fix.svg',
-        ]));
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project->id, $item->id]));
 
         $response->assertOk();
         $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));

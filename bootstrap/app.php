@@ -1,8 +1,6 @@
 <?php
 
 use App\Http\Middleware\SetLocale;
-use App\Http\Middleware\SetTenant;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -17,15 +15,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // SetTenant must run BEFORE SubstituteBindings: route-model binding resolves
-        // records straight from the URL, and without the tenant scope in place it
-        // happily hands a controller another studio's record. `append` alone would
-        // place it after bindings, so the group is rebuilt with bindings last.
+        // SetLocale runs before route-model binding, so validation/404 messages
+        // raised while resolving bound records are already localised.
         $middleware->web(
             remove: [SubstituteBindings::class],
             append: [
                 SetLocale::class,
-                SetTenant::class,
                 SubstituteBindings::class,
             ],
         );
@@ -52,7 +47,6 @@ return Application::configure(basePath: dirname(__DIR__))
                 'method' => $request->method(),
                 'user_id' => auth('web')->id(),
                 'client_user_id' => auth('customer')->id(),
-                'tenant_id' => app(TenantContext::class)->id(),
             ]);
         });
     })->create();

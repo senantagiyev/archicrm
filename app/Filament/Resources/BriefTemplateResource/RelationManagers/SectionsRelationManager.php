@@ -11,6 +11,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
+use Filament\Support\Exceptions\Halt;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
@@ -19,7 +20,7 @@ use InvalidArgumentException;
 /**
  * Brifin bölmələri — müştəri portalda hər bölməni ayrıca kart kimi görür.
  *
- * Sistem şablonunun nüsxəsində bank bölmələri (o cümlədən otaq bölmələri)
+ * Sistem şablonunda bank bölmələri (o cümlədən otaq bölmələri)
  * gəlir; fərdi brif bir bölmə ilə başlayır, istəsəniz yenisini əlavə edirsiniz.
  * Yazma `BriefBuilderService`-dədir: açar unikallığı, «ən azı bir aktiv
  * bölmə» və «sualı olan bölmə silinmir» qaydaları orada yoxlanılır.
@@ -39,7 +40,6 @@ class SectionsRelationManager extends RelationManager
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return $ownerRecord instanceof BriefTemplate
-            && $ownerRecord->isCustom()
             && (auth()->user()?->can('update', $ownerRecord) ?? false);
     }
 
@@ -131,7 +131,7 @@ class SectionsRelationManager extends RelationManager
         } catch (InvalidArgumentException $e) {
             Notification::make()->danger()->title($e->getMessage())->send();
 
-            throw new \Filament\Support\Exceptions\Halt;
+            throw new Halt;
         }
     }
 }

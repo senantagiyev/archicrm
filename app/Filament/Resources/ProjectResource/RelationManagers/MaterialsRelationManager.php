@@ -471,7 +471,7 @@ class MaterialsRelationManager extends RelationManager
             ->maxFiles(20)
             ->required()
             ->acceptedFileTypes(self::ACCEPTED_TYPES)
-            ->maxSize(51200)
+            ->maxSize(SafeUpload::MAX_KILOBYTES)
             ->rules([SafeUpload::document()])
             ->helperText('Bir materiala bir neçə əlaqəli fayl əlavə etmək olar. PDF, Word, Excel, şəkil. SVG və icra olunan fayllar qəbul edilmir.')
             ->disk(MaterialService::DISK)

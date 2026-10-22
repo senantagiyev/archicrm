@@ -8,7 +8,6 @@ use App\Notifications\ApprovalRequested;
 use App\Services\Approvals\ApprovalService;
 use App\Services\Design\MaterialService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Mail;
@@ -55,7 +54,6 @@ class ApprovalMailFailureTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -65,7 +63,6 @@ class ApprovalMailFailureTest extends TestCase
     {
         $owner = $this->studio->user('owner');
         $this->actingAs($owner);
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         $path = UploadedFile::fake()->create('plan.pdf', 10, 'application/pdf')->store('materials', 'public');
         $materials = app(MaterialService::class);

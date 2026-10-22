@@ -19,6 +19,7 @@ use App\Models\Invoice;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\Payment;
+use App\Models\ProcurementFile;
 use App\Models\ProcurementItem;
 use App\Models\Project;
 use App\Models\ProjectDecision;
@@ -35,13 +36,15 @@ use App\Observers\FinanceObserver;
 use App\Observers\LeadObserver;
 use App\Observers\StageObserver;
 use App\Observers\TaskObserver;
+use App\Services\Portal\PortalBadges;
 use App\Support\Errors\LivewireErrorNotifier;
-use App\Support\TenantContext;
 use App\Translation\DatabaseTranslationLoader;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Spatie\Translatable\Facades\Translatable;
 
@@ -49,14 +52,15 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // One tenant context per request; SetTenant middleware fills it after auth.
-        $this->app->singleton(TenantContext::class);
-
         // Serve UI translations from the database (Filament "Tərcümələr" module),
         // falling back to lang/*/validation.php and other framework files on disk.
         $this->app->extend('translation.loader', function ($loader, $app): DatabaseTranslationLoader {
             return new DatabaseTranslationLoader($app['files'], $app['path.lang']);
         });
+
+        // Portal nişanları sorğu üzrə yaddaşda saxlanılır — `scoped`, ona görə
+        // queue worker / uzun yaşayan proses köhnə rəqəmləri daşımır.
+        $this->app->scoped(PortalBadges::class);
     }
 
     public function boot(): void
@@ -76,6 +80,7 @@ class AppServiceProvider extends ServiceProvider
             'task' => Task::class,
             'budget_line' => BudgetLine::class,
             'procurement_item' => ProcurementItem::class,
+            'procurement_file' => ProcurementFile::class,
             'payment' => Payment::class,
             'document' => Document::class,
             'project_file' => ProjectFile::class,
@@ -109,6 +114,14 @@ class AppServiceProvider extends ServiceProvider
         $this->registerRateLimiters();
         $this->guardAgainstLazyLoading();
 
+        // Portal naviqasiyasının rəqəm nişanları — hər portal səhifəsinin
+        // qabığına (sol panel, layihə tabları, mobil menyu) bir dəfə hesablanıb verilir.
+        View::composer('components.portal.shell', function ($view): void {
+            $user = Auth::guard('customer')->user();
+
+            $view->with('portalBadges', $user instanceof ClientUser ? app(PortalBadges::class)->for($user) : null);
+        });
+
         // Admin panelində əməliyyat xətası ümumi «Error» pəncərəsi yox, səbəbi
         // izah edən bildiriş kimi göstərilsin (xəta istinad kodu ilə jurnala düşür).
         LivewireErrorNotifier::register();
@@ -117,7 +130,7 @@ class AppServiceProvider extends ServiceProvider
     /**
      * Named throttles for every public/portal entry point. Auth endpoints are
      * per-IP (brute-force defence); authed portal/staff endpoints are per-user
-     * so one tenant cannot exhaust another's budget. Read/poll limits are
+     * so one account cannot exhaust another's budget. Read/poll limits are
      * generous, write limits tight, auth limits strict.
      */
     private function registerRateLimiters(): void

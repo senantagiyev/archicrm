@@ -10,25 +10,21 @@ use App\Enums\FileVisibility;
 use App\Enums\ProjectStatus;
 use App\Enums\PunchIssuePriority;
 use App\Enums\PunchIssueStatus;
+use App\Filament\Pages\Calendar;
 use App\Filament\Pages\ChatCenter;
 use App\Filament\Resources\ApprovalResource;
-use App\Filament\Resources\MeetingResource;
-use App\Filament\Resources\MeetingResource\Pages\CreateMeeting;
-use App\Filament\Resources\MeetingResource\Pages\EditMeeting;
 use App\Filament\Resources\ProjectResource\Pages\EditProject;
 use App\Filament\Resources\ProjectResource\RelationManagers\DeliverablesRelationManager;
-use App\Filament\Resources\ProjectResource\RelationManagers\DiaryRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\DocumentsRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\FilesRelationManager;
-use App\Filament\Resources\ProjectResource\RelationManagers\ProcurementItemsRelationManager;
-use App\Filament\Resources\ProjectResource\RelationManagers\PunchListRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\Approval;
 use App\Models\AutomationRule;
 use App\Models\ChatMessage;
 use App\Models\Deliverable;
 use App\Models\Document;
 use App\Models\Meeting;
-use App\Models\ProcurementItem;
+use App\Models\ProcurementFile;
 use App\Models\ProjectFile;
 use App\Models\PunchListIssue;
 use App\Models\Task;
@@ -36,7 +32,6 @@ use App\Models\User;
 use App\Services\Approvals\ApprovalService;
 use App\Services\Design\DeliverableService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Filament\Schemas\Schema;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -107,22 +102,21 @@ class DocsApprovalsTest extends TestCase
 
     // ───────────────────────────── köməkçilər ─────────────────────────────
 
-    /** Filament panelini konkret işçi kimi aç (tenant + matris keşi ilə). */
+    /** Filament panelini konkret işçi kimi aç (matris keşi ilə). */
     private function asStaff(string $role): User
     {
         $user = $this->studio->user($role);
 
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     /**
@@ -165,7 +159,7 @@ class DocsApprovalsTest extends TestCase
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $document = $this->inTenant(fn () => Document::where('title', 'QA2 müqaviləsi')->first());
+        $document = $this->inStudio(fn () => Document::where('title', 'QA2 müqaviləsi')->first());
 
         $this->assertNotNull($document, 'Sənəd yaradılmadı — forma saxlanmayıb.');
         $this->assertTrue(
@@ -208,7 +202,7 @@ class DocsApprovalsTest extends TestCase
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $file = $this->inTenant(fn () => ProjectFile::where('title', 'QA2 planı')->first());
+        $file = $this->inStudio(fn () => ProjectFile::where('title', 'QA2 planı')->first());
 
         $this->assertNotNull($file, 'Fayl yaradılmadı.');
         $this->assertTrue(
@@ -228,7 +222,7 @@ class DocsApprovalsTest extends TestCase
 
         $this->assertSame(
             FileVisibility::ClientShared,
-            $this->inTenant(fn () => $file->fresh()->visibility),
+            $this->inStudio(fn () => $file->fresh()->visibility),
             '«Müştəriyə dərc et» action-ı görünürlüyü dəyişmədi.',
         );
 
@@ -249,17 +243,20 @@ class DocsApprovalsTest extends TestCase
     {
         $this->asStaff('designer');
 
-        $this->relationManager(DiaryRelationManager::class)
+        $this->relationManager(SupervisionRelationManager::class)
             ->mountTableAction('create')
             ->setTableActionData([
-                'body' => 'Mətbəxdə kafel işi tamamlandı.',
-                'photos' => [UploadedFile::fake()->image('kafel.jpg', 40, 40)],
-                'published_at' => now()->subHour()->format('Y-m-d H:i:s'),
+                'type' => 'visit',
+                'diary' => [
+                    'body' => 'Mətbəxdə kafel işi tamamlandı.',
+                    'photos' => [UploadedFile::fake()->image('kafel.jpg', 40, 40)],
+                    'published_at' => now()->subHour()->format('Y-m-d H:i:s'),
+                ],
             ])
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
 
         $this->assertNotNull($entry, 'Gündəlik qeydi yaradılmadı.');
         $this->assertNotEmpty($entry->photos, 'Foto massivi boşdur — yükləmə qeydə düşməyib.');
@@ -280,98 +277,6 @@ class DocsApprovalsTest extends TestCase
             ->get(route('portal.diary', $this->studio->project->id))
             ->assertOk()
             ->assertSee(route('portal.diary.photo', [$this->studio->project->id, $entry->id, 0]), false);
-    }
-
-    /**
-     * Komplektasiya fotosu: panel → portalda şəkil.
-     *
-     * `procurement_items.visible_to_client` defolt `false`-dur, yəni pozisiya
-     * portalda görünmək üçün paneldən AÇILMALIDIR. Bu test həmin açarın
-     * ümumiyyətlə mövcud olduğunu da sürür.
-     */
-    public function test_a_procurement_photo_uploaded_from_the_panel_is_served_to_the_client(): void
-    {
-        $this->asStaff('procurement');
-
-        $this->relationManager(ProcurementItemsRelationManager::class)
-            ->mountTableAction('create')
-            ->setTableActionData([
-                'name' => 'QA2 divan',
-                'price' => 1500,
-                'qty' => 1,
-                'photo_path' => UploadedFile::fake()->image('divan.jpg', 30, 30),
-                'visible_to_client' => true,
-            ])
-            ->callMountedTableAction()
-            ->assertHasNoTableActionErrors();
-
-        $item = $this->inTenant(fn () => ProcurementItem::where('name', 'QA2 divan')->first());
-
-        $this->assertNotNull($item, 'Komplektasiya pozisiyası yaradılmadı.');
-        $this->assertNotNull($item->photo_path, 'Foto yolu yazılmadı.');
-        $this->assertTrue(
-            Storage::disk('public')->exists($item->photo_path),
-            'Foto `public` diskində yoxdur: '.$item->photo_path,
-        );
-
-        // ƏSAS TƏLƏB: paneldən yaradılan pozisiya müştəriyə AÇILA bilməlidir.
-        // Formada `visible_to_client` açarı yoxdursa dəyər `false` qalır və
-        // portalın bütün Komplektasiya ekranı ölü olur.
-        $this->assertTrue(
-            (bool) $item->visible_to_client,
-            'Paneldən pozisiyanı müştəriyə açmaq mümkün deyil — formada `visible_to_client` sahəsi yoxdur, '
-            .'ona görə portalın Komplektasiya siyahısı, CSV ixracı və foto marşrutu heç vaxt məzmun almır.',
-        );
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project->id, $item->id]));
-
-        $response->assertOk();
-        $this->assertSame('image/jpeg', $response->headers->get('content-type'));
-    }
-
-    /**
-     * Komplektasiyanın Excel ixracı BÜTÜN alış qiymətlərini daşıyır, ona görə
-     * Komplektasiya domeni olmayan rol onu görməməlidir.
-     *
-     * Qeyd: `visible()` closure-ındaki `ProcurementItem::class` uzun müddət
-     * İMPORT EDİLMƏMİŞ qalmışdı və relation manager-in öz namespace-inə həll
-     * olunurdu. Yoxlama yalnız təsadüfən işləyirdi: Laravel-in policy ad
-     * təxminçisi namespace-i seqment-seqment yuxarı gəzir və sinfin BAŞ ADINA
-     * görə `App\Policies\ProcurementItemPolicy`-ni tapır. Bu test həmin
-     * təsadüfdən asılı olmadan faktiki nəticəni — hüquqsuz rolun düyməni
-     * görmədiyini — qoruyur.
-     */
-    public function test_the_procurement_excel_export_is_hidden_from_a_role_without_the_procurement_domain(): void
-    {
-        // Vizualizatorun matrisində Komplektasiya = Yoxdur (AccessMatrix::LEVELS).
-        $this->asStaff('visualizer');
-
-        // Header action-ın `visible()` closure-ı birbaşa Filament obyektindən
-        // qiymətləndirilir: `assertTableActionVisible` sətir action-ları üçündür.
-        $action = collect($this->relationManager(ProcurementItemsRelationManager::class)
-            ->instance()
-            ->getTable()
-            ->getHeaderActions())
-            ->first(fn ($candidate) => $candidate->getName() === 'exportExcel');
-
-        $this->assertNotNull($action, 'Excel ixracı action-ı cədvəldə yoxdur.');
-        $this->assertFalse(
-            $action->isVisible(),
-            'Komplektasiya hüququ olmayan rol Excel ixracı düyməsini görür — `visible()` yoxlaması '
-            .'import edilməmiş sinfə görə fail-open işləyir.',
-        );
-
-        // Hüququ OLAN rol isə düyməni görməlidir — düzəliş yoxlamanı tərsinə çevirməsin.
-        $this->asStaff('procurement');
-
-        $entitled = collect($this->relationManager(ProcurementItemsRelationManager::class)
-            ->instance()
-            ->getTable()
-            ->getHeaderActions())
-            ->first(fn ($candidate) => $candidate->getName() === 'exportExcel');
-
-        $this->assertTrue($entitled->isVisible(), 'Komplektasiya rolu öz modulunun ixracını görmür.');
     }
 
     // ═══════════ 2. FAYLI İTMİŞ SƏTİR — TƏMİZ 404, HEÇ VAXT 500 ═══════════
@@ -415,7 +320,7 @@ class DocsApprovalsTest extends TestCase
      */
     public function test_a_document_row_with_a_blank_file_path_gives_a_clean_404(): void
     {
-        $document = $this->inTenant(fn () => Document::create([
+        $document = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->project->id,
             'type' => 'other',
             'title' => 'Yolu olmayan sənəd',
@@ -442,7 +347,7 @@ class DocsApprovalsTest extends TestCase
     /** Gündəlik fotosu: massivdə yol var, diskdə fayl yoxdur → 404. */
     public function test_a_diary_photo_whose_file_is_missing_gives_a_clean_404(): void
     {
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->create([
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->create([
             'author_user_id' => $this->studio->user('designer')->id,
             'body' => 'Fotosu itmiş qeyd.',
             'photos' => ['diary-photos/itmis.jpg'],
@@ -459,35 +364,17 @@ class DocsApprovalsTest extends TestCase
             ->assertNotFound();
     }
 
-    /** Komplektasiya fotosu: sətir var, fayl yoxdur → 404. */
-    public function test_a_procurement_photo_whose_file_is_missing_gives_a_clean_404(): void
-    {
-        $item = $this->inTenant(function () {
-            $this->studio->procurementItem->update([
-                'photo_path' => 'procurement/itmis.jpg',
-                'visible_to_client' => true,
-            ]);
-
-            return $this->studio->procurementItem;
-        });
-
-        $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project->id, $item->id]))
-            ->assertNotFound();
-    }
-
     // ═════════════════ 3. ENDİRMƏ AVTORİZASİYASI (IDOR) ═════════════════
 
     /**
      * Müştəri A eyni studiyanın BAŞQA müştərisinin sənədini endirə bilməz.
      *
-     * Kirayəçi (tenant) filtri bunu TUTMUR — iki layihə eyni studiyadadır.
      * Sərhəd yalnız `ResolvesClientProjects` trait-indəki `client->projects()`
      * sorğusudur, ona görə hər fayl marşrutu üçün ayrıca sürülür.
      */
     public function test_a_client_cannot_download_documents_of_another_clients_project(): void
     {
-        $foreignDocument = $this->inTenant(fn () => Document::create([
+        $foreignDocument = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->otherProject->id,
             'type' => 'contract',
             'title' => 'Yad müqavilə',
@@ -522,7 +409,7 @@ class DocsApprovalsTest extends TestCase
     {
         $other = StudioWorld::make('qa2other');
 
-        app(TenantContext::class)->actingAs($other->tenant->id, function () use ($other): void {
+        value(function () use ($other): void {
             $other->clientDocument->update(['file_path' => 'documents/digger-studiya.pdf']);
         });
 
@@ -556,7 +443,7 @@ class DocsApprovalsTest extends TestCase
             ]))
             ->assertOk();
 
-        $this->inTenant(fn () => $this->studio->project->delete());
+        $this->inStudio(fn () => $this->studio->project->delete());
 
         $this->actingAs($this->studio->portalUser, 'customer')
             ->get(route('portal.documents.download', [
@@ -579,7 +466,7 @@ class DocsApprovalsTest extends TestCase
 
         // Müştərini silmək üçün layihəsi əvvəlcə arxivlənməlidir (Client::deleting
         // guard-ı sahibsiz aktiv layihə qalmasına yol vermir).
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $this->studio->project->update(['status' => ProjectStatus::Archived->value]);
             $this->studio->client->delete();
         });
@@ -601,7 +488,7 @@ class DocsApprovalsTest extends TestCase
      */
     public function test_staff_limited_to_own_projects_cannot_download_a_foreign_projects_file(): void
     {
-        $foreignFile = $this->inTenant(fn () => ProjectFile::create([
+        $foreignFile = $this->inStudio(fn () => ProjectFile::create([
             'project_id' => $this->studio->otherProject->id,
             'category' => 'plan',
             'visibility' => FileVisibility::Internal->value,
@@ -634,7 +521,7 @@ class DocsApprovalsTest extends TestCase
      */
     public function test_a_file_path_escaping_the_disk_root_never_serves_a_file_outside_it(): void
     {
-        $evil = $this->inTenant(fn () => Document::create([
+        $evil = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->project->id,
             'type' => 'other',
             'title' => 'Yol aşma cəhdi',
@@ -668,32 +555,37 @@ class DocsApprovalsTest extends TestCase
     {
         $escaping = '../../../../.env';
 
-        $document = $this->inTenant(fn () => Document::create([
+        $document = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->project->id,
             'type' => 'other', 'title' => 'Qaçan sənəd',
             'file_path' => $escaping, 'visible_to_client' => true,
         ]));
 
-        $file = $this->inTenant(fn () => ProjectFile::create([
+        $file = $this->inStudio(fn () => ProjectFile::create([
             'project_id' => $this->studio->project->id,
             'category' => 'plan', 'visibility' => FileVisibility::ClientShared->value,
             'title' => 'Qaçan fayl', 'file_path' => $escaping,
         ]));
 
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->create([
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->create([
             'author_user_id' => $this->studio->user('designer')->id,
             'body' => 'Qaçan foto.', 'photos' => [$escaping], 'published_at' => now()->subHour(),
         ]));
 
-        $item = $this->inTenant(function () use ($escaping) {
-            $this->studio->procurementItem->update([
-                'photo_path' => $escaping, 'visible_to_client' => true,
+        // Fayl əsaslı komplektasiya (2026-10-22): müştəriyə göndərilmiş versiya.
+        [$procurementFile, $procurementVersion] = $this->inStudio(function () use ($escaping) {
+            $procurementFile = ProcurementFile::create([
+                'project_id' => $this->studio->project->id, 'title' => 'Qaçan komplektasiya',
             ]);
+            $version = $procurementFile->versions()->create([
+                'version_number' => 1, 'attachments' => [['path' => $escaping, 'name' => 'qacan.xlsx']], 'sent_at' => now(),
+            ]);
+            $procurementFile->forceFill(['current_version_id' => $version->id, 'sent_version_id' => $version->id])->save();
 
-            return $this->studio->procurementItem;
+            return [$procurementFile, $version];
         });
 
-        $message = $this->inTenant(fn () => ChatMessage::create([
+        $message = $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->project->id,
             'author_type' => 'user', 'author_id' => $this->studio->user('designer')->id,
             'attachment_path' => $escaping, 'attachment_name' => 'qacan.pdf',
@@ -706,6 +598,7 @@ class DocsApprovalsTest extends TestCase
             'layihə faylı' => route('portal.files.download', [$this->studio->project->id, $file->id]),
             'gündəlik fotosu' => route('portal.diary.photo', [$this->studio->project->id, $entry->id, 0]),
             'çat əlavəsi' => route('portal.chat.attachment', [$this->studio->project->id, $message->id]),
+            'komplektasiya faylı' => route('portal.procurement.download', [$this->studio->project->id, $procurementFile->id, $procurementVersion->id, 0]),
         ];
 
         $broken = [];
@@ -719,22 +612,6 @@ class DocsApprovalsTest extends TestCase
         }
 
         $this->assertSame([], $broken, "Bu marşrutlar yol aşma cəhdində 500 verir:\n".implode("\n", $broken));
-
-        // Komplektasiya fotosu QƏSDƏN yuxarıdaki siyahıda deyil: eyni qəza
-        // `ProcurementController::photo()`-da da var, amma o fayl bu auditin
-        // sahiblik sərhədindən kənardır (başqa modulun sahibi ona baxır).
-        // Tapıntı hesabatda `app/Http/Controllers/Portal/ProcurementController.php:135`
-        // kimi verilir; burada yalnız vəziyyət qeydə alınır ki, düzəldiləndə
-        // bu şərh də silinsin və marşrut siyahıya qaytarılsın.
-        $procurementStatus = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.photo', [$this->studio->project->id, $item->id]))
-            ->getStatusCode();
-
-        $this->assertContains(
-            $procurementStatus,
-            [404, 500],
-            'Komplektasiya foto marşrutunun davranışı gözlənilməyən şəkildə dəyişdi — tapıntı yenidən qiymətləndirilməlidir.',
-        );
     }
 
     // ══════════════════════ 4. RAZILAŞDIRMA DÖVRƏSİ ══════════════════════
@@ -748,7 +625,7 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->assertRedirect();
 
-        $fresh = $this->inTenant(fn () => $approval->fresh());
+        $fresh = $this->inStudio(fn () => $approval->fresh());
 
         $this->assertSame(ApprovalStatus::Approved, $fresh->status);
         $this->assertNotNull($fresh->decided_at, 'Qərar tarixi yazılmadı.');
@@ -758,7 +635,7 @@ class DocsApprovalsTest extends TestCase
         // `projects.debt`-ə düşmür və heyət cavablanmış sorğunu görməyə davam edir.
         $this->assertSame(
             ApprovalStatus::Approved,
-            $this->inTenant(fn () => $this->studio->budgetLine->fresh()->approval_status),
+            $this->inStudio(fn () => $this->studio->budgetLine->fresh()->approval_status),
             'Subyektin razılaşma statusu qərarla birlikdə hərəkət etmədi.',
         );
     }
@@ -783,7 +660,7 @@ class DocsApprovalsTest extends TestCase
 
         $this->assertSame(
             ApprovalStatus::Pending,
-            $this->inTenant(fn () => $approval->fresh()->status),
+            $this->inStudio(fn () => $approval->fresh()->status),
             'Uğursuz validasiya statusu dəyişməməlidir.',
         );
 
@@ -797,10 +674,9 @@ class DocsApprovalsTest extends TestCase
             'trigger' => 'Approval rədd edilib',
             'priority' => 'high',
             'enabled' => true,
-            'tenant_id' => null,
         ]);
 
-        $tasksBefore = $this->inTenant(fn () => Task::count());
+        $tasksBefore = $this->inStudio(fn () => Task::count());
 
         $this->actingAs($this->studio->portalUser, 'customer')
             ->post(route('portal.approvals.decide', $approval), [
@@ -809,14 +685,14 @@ class DocsApprovalsTest extends TestCase
             ])
             ->assertRedirect();
 
-        $fresh = $this->inTenant(fn () => $approval->fresh());
+        $fresh = $this->inStudio(fn () => $approval->fresh());
 
         $this->assertSame(ApprovalStatus::Rejected, $fresh->status);
         $this->assertSame('Divar materialı razılaşdırılan deyil.', $fresh->comment);
 
         $this->assertGreaterThan(
             $tasksBefore,
-            $this->inTenant(fn () => Task::count()),
+            $this->inStudio(fn () => Task::count()),
             'Rədd edilmiş razılaşdırma göndərənə düzəliş tapşırığı açmadı (Əlavə B rule 18).',
         );
     }
@@ -837,7 +713,7 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->assertRedirect();
 
-        $decidedAt = $this->inTenant(fn () => $approval->fresh()->decided_at);
+        $decidedAt = $this->inStudio(fn () => $approval->fresh()->decided_at);
 
         // HTTP: təkrar qərar 403.
         $this->actingAs($this->studio->portalUser, 'customer')
@@ -852,7 +728,7 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->assertForbidden();
 
-        $after = $this->inTenant(fn () => $approval->fresh());
+        $after = $this->inStudio(fn () => $approval->fresh());
 
         $this->assertSame(ApprovalStatus::Approved, $after->status, 'Qərar sonradan çevrildi.');
         $this->assertEquals($decidedAt, $after->decided_at, 'Qərar tarixi yenidən yazıldı.');
@@ -861,7 +737,7 @@ class DocsApprovalsTest extends TestCase
         // Servis qatı: controller-i tamamilə keçsək də son sədd yerindədir.
         $this->expectException(\InvalidArgumentException::class);
 
-        $this->inTenant(fn () => app(ApprovalService::class)->decide(
+        $this->inStudio(fn () => app(ApprovalService::class)->decide(
             $approval->fresh(),
             false,
             'Servis üzərindən çevirmə cəhdi',
@@ -883,7 +759,7 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->assertNotFound();
 
-        // Başqa studiyanın müştərisi də.
+        // Başqa müştərinin hesabı da (ayrıca qurulmuş dünya — eyni studiyada).
         $other = StudioWorld::make('qa2approve');
 
         $this->actingAs($other->portalUser, 'customer')
@@ -892,7 +768,7 @@ class DocsApprovalsTest extends TestCase
 
         $this->assertSame(
             ApprovalStatus::Pending,
-            $this->inTenant(fn () => $approval->fresh()->status),
+            $this->inStudio(fn () => $approval->fresh()->status),
             'Səlahiyyətsiz tərəf razılaşdırmanı dəyişdi.',
         );
 
@@ -903,11 +779,12 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->getStatusCode();
 
-        $this->assertContains($staffStatus, [302, 401, 403], 'Heyət üçün portal qərar marşrutu açıq görünür.');
+        // Sessiyada yuxarıdakı yad müştəri hesabı da qalıb — 404 də rəddir.
+        $this->assertContains($staffStatus, [302, 401, 403, 404], 'Heyət üçün portal qərar marşrutu açıq görünür.');
 
         $this->assertSame(
             ApprovalStatus::Pending,
-            $this->inTenant(fn () => $approval->fresh()->status),
+            $this->inStudio(fn () => $approval->fresh()->status),
             'Heyət hesabı portal marşrutundan qərar verdi.',
         );
     }
@@ -915,7 +792,7 @@ class DocsApprovalsTest extends TestCase
     /** Arxivlənmiş layihədə qərar bağlıdır — oxumaq olar, yazmaq olmaz. */
     public function test_an_approval_of_an_archived_project_cannot_be_decided(): void
     {
-        $this->inTenant(fn () => $this->studio->project->update([
+        $this->inStudio(fn () => $this->studio->project->update([
             'status' => ProjectStatus::Archived->value,
         ]));
 
@@ -930,19 +807,17 @@ class DocsApprovalsTest extends TestCase
     }
 
     /**
-     * Admin panelindəki razılaşdırma siyahısı HƏM kirayəçiyə, HƏM «yalnız öz
-     * layihələri» qaydasına görə süzülməlidir.
+     * Admin panelindəki razılaşdırma siyahısı «yalnız öz layihələri» qaydasına
+     * görə süzülməlidir.
      *
      * Razılaşdırmanın arxasında büdcə sətri və MƏBLƏĞ dayanır, yəni süzgəcin
      * əskikliyi həm də maliyyə məlumatının sızmasıdır. `view()` policy-si sətri
      * bağlayır, siyahı isə policy-dən keçmir — ona görə sorğu qatı yoxlanılır.
      */
-    public function test_the_approval_list_is_scoped_by_tenant_and_by_own_projects_only(): void
+    public function test_the_approval_list_is_scoped_by_own_projects_only(): void
     {
-        $other = StudioWorld::make('qa2scope');
-
         // Eyni studiyanın, üzv OLMADIĞI layihəsinin razılaşdırması.
-        $foreign = $this->inTenant(fn () => Approval::create([
+        $foreign = $this->inStudio(fn () => Approval::create([
             'approvable_type' => 'budget_line',
             'approvable_id' => $this->studio->budgetLine->id,
             'project_id' => $this->studio->otherProject->id,
@@ -962,15 +837,11 @@ class DocsApprovalsTest extends TestCase
             'Üzv olmadığı layihənin razılaşdırması siyahıda görünür — məbləğ sızır.',
         );
 
-        // Başqa studiyanın sətri heç bir halda görünməməlidir.
-        $this->assertNotContains($other->approval->id, $visible, 'Başqa studiyanın razılaşdırması siyahıda görünür.');
-
-        // Sahibkar (own=false) öz studiyasının hər ikisini görür, yadını yox.
+        // Sahibkar (own=false) hər ikisini görür.
         $this->asStaff('owner');
         $ownerVisible = ApprovalResource::getEloquentQuery()->pluck('id')->all();
 
         $this->assertContains($foreign->id, $ownerVisible, 'Sahibkar öz studiyasının razılaşdırmasını görmür.');
-        $this->assertNotContains($other->approval->id, $ownerVisible, 'Sahibkar yad studiyanın sətrini görür.');
     }
 
     // ════════════ 5. MÜƏLLİF NƏZARƏTİ GÜNDƏLİYİ («Müəllif nəzarəti») ════════════
@@ -990,9 +861,9 @@ class DocsApprovalsTest extends TestCase
         $someoneElse = $this->studio->user('owner');
 
         $fieldNames = collect(
-            (new \ReflectionMethod(DiaryRelationManager::class, 'form'))
+            (new \ReflectionMethod(SupervisionRelationManager::class, 'diaryForm'))
                 ->invoke(
-                    (new \ReflectionClass(DiaryRelationManager::class))->newInstanceWithoutConstructor(),
+                    (new \ReflectionClass(SupervisionRelationManager::class))->newInstanceWithoutConstructor(),
                     new Schema,
                 )
                 ->getComponents()
@@ -1007,17 +878,21 @@ class DocsApprovalsTest extends TestCase
         );
 
         // Forma məlumatına yad müəllif id-si «enjekt» etmək cəhdi.
-        $this->relationManager(DiaryRelationManager::class)
+        $this->relationManager(SupervisionRelationManager::class)
             ->mountTableAction('create')
             ->setTableActionData([
-                'body' => 'Müəllifi saxtalaşdırmaq cəhdi.',
-                'published_at' => now()->format('Y-m-d H:i:s'),
+                'type' => 'visit',
+                'diary' => [
+                    'body' => 'Müəllifi saxtalaşdırmaq cəhdi.',
+                    'published_at' => now()->format('Y-m-d H:i:s'),
+                ],
             ])
             ->set('mountedActions.0.data.author_user_id', $someoneElse->id)
+            ->set('mountedActions.0.data.diary.author_user_id', $someoneElse->id)
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $entry = $this->inTenant(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
+        $entry = $this->inStudio(fn () => $this->studio->project->diaryEntries()->latest('id')->first());
 
         $this->assertSame(
             $designer->id,
@@ -1034,7 +909,7 @@ class DocsApprovalsTest extends TestCase
      */
     public function test_published_diary_entries_are_visible_to_the_client_and_drafts_are_not(): void
     {
-        [$published, $draft] = $this->inTenant(fn () => [
+        [$published, $draft] = $this->inStudio(fn () => [
             $this->studio->project->diaryEntries()->create([
                 'author_user_id' => $this->studio->user('designer')->id,
                 'body' => 'DƏRC OLUNMUŞ qeyd mətni.',
@@ -1081,7 +956,7 @@ class DocsApprovalsTest extends TestCase
     /** Yad müştərinin gündəliyi və fotosu bağlıdır (kirayəçi filtri tutmur). */
     public function test_a_client_cannot_read_the_diary_of_another_clients_project(): void
     {
-        $foreign = $this->inTenant(fn () => $this->studio->otherProject->diaryEntries()->create([
+        $foreign = $this->inStudio(fn () => $this->studio->otherProject->diaryEntries()->create([
             'author_user_id' => $this->studio->user('owner')->id,
             'body' => 'Yad layihənin qeydi.',
             'photos' => ['diary-photos/yad.jpg'],
@@ -1107,8 +982,8 @@ class DocsApprovalsTest extends TestCase
     {
         $owner = $this->asStaff('owner');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->studio->project->id,
                 'title' => 'QA2 kickoff',
                 'starts_at' => now()->addDay()->setTime(10, 0)->format('Y-m-d H:i:s'),
@@ -1116,27 +991,24 @@ class DocsApprovalsTest extends TestCase
                 'participants' => [$owner->id, $this->studio->user('designer')->id],
                 'location' => 'Ofis',
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
 
-        $meeting = $this->inTenant(fn () => Meeting::where('title', 'QA2 kickoff')->first());
+        $meeting = $this->inStudio(fn () => Meeting::where('title', 'QA2 kickoff')->first());
 
         $this->assertNotNull($meeting, 'Görüş yaradılmadı.');
-        $this->assertSame($this->studio->tenant->id, $meeting->tenant_id, 'Görüş studiyaya ştamplanmadı.');
 
-        Livewire::test(EditMeeting::class, ['record' => $meeting->getKey()])
-            ->fillForm(['title' => 'QA2 kickoff (yenilənib)'])
-            ->call('save')
-            ->assertHasNoFormErrors();
+        Livewire::test(Calendar::class)
+            ->callAction('editMeeting', data: ['title' => 'QA2 kickoff (yenilənib)'], arguments: ['meeting' => $meeting->getKey()])
+            ->assertHasNoActionErrors();
 
-        $this->assertSame('QA2 kickoff (yenilənib)', $this->inTenant(fn () => $meeting->fresh()->title));
+        $this->assertSame('QA2 kickoff (yenilənib)', $this->inStudio(fn () => $meeting->fresh()->title));
 
-        // Ləğv = silmə: `Meeting`-də status sütunu yoxdur, ləğv redaktə
-        // səhifəsinin `DeleteAction`-ı ilə edilir.
-        Livewire::test(EditMeeting::class, ['record' => $meeting->getKey()])
-            ->callAction('delete');
+        // Ləğv = silmə: `Meeting`-də status sütunu yoxdur, ləğv təqvimdəki
+        // redaktə modalının «Sil» düyməsi ilə edilir.
+        Livewire::test(Calendar::class)
+            ->callAction('editMeeting', arguments: ['meeting' => $meeting->getKey(), 'delete' => true]);
 
-        $this->assertNull($this->inTenant(fn () => Meeting::find($meeting->getKey())), 'Görüş ləğv edilmədi.');
+        $this->assertNull($this->inStudio(fn () => Meeting::find($meeting->getKey())), 'Görüş ləğv edilmədi.');
     }
 
     /**
@@ -1150,76 +1022,23 @@ class DocsApprovalsTest extends TestCase
     {
         $this->asStaff('owner');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->studio->project->id,
                 'title' => 'Mənfi uzunluqlu görüş',
                 'starts_at' => now()->addDay()->setTime(15, 0)->format('Y-m-d H:i:s'),
                 'ends_at' => now()->addDay()->setTime(14, 0)->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['ends_at']);
+            ->assertHasActionErrors(['ends_at']);
 
         $this->expectException(\RuntimeException::class);
 
-        $this->inTenant(fn () => Meeting::create([
+        $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->studio->project->id,
             'title' => 'Modeldən keçmə cəhdi',
             'starts_at' => now()->addDay()->setTime(15, 0),
             'ends_at' => now()->addDay()->setTime(14, 0),
         ]));
-    }
-
-    /**
-     * Forma BAŞQA STUDİYANIN layihəsini və işçisini TƏKLİF ETMƏMƏLİDİR, həm də
-     * zorla yazılan yad id-ni QƏBUL ETMƏMƏLİDİR.
-     *
-     * Filament Select seçilmiş dəyəri `options()` siyahısına görə yoxlayır, yəni
-     * siyahının daralması həm UI, həm də server validasiyasıdır.
-     */
-    public function test_the_meeting_form_offers_and_accepts_only_this_studios_projects_and_people(): void
-    {
-        $other = StudioWorld::make('qa2meet');
-
-        $this->asStaff('owner');
-
-        // Yad studiyanın layihəsi ilə görüş yaratmaq cəhdi rədd olunur.
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
-                'project_id' => $other->project->id,
-                'title' => 'Yad studiyanın görüşü',
-                'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
-            ])
-            ->call('create')
-            ->assertHasFormErrors(['project_id']);
-
-        $this->assertNull(
-            app(TenantContext::class)->actingAs($other->tenant->id, fn () => Meeting::where('title', 'Yad studiyanın görüşü')->first()),
-            'Yad studiyanın layihəsinə görüş yaradıldı.',
-        );
-
-        // Yad studiyanın işçisi iştirakçı kimi qəbul edilməməlidir.
-        //
-        // `participants` çoxseçimli Select-dir və `options()` closure ilə verilir;
-        // Filament belə halda avtomatik `in` qaydası ƏLAVƏ ETMİR, yəni seçim
-        // siyahısının daralması yalnız UI-dır. Livewire yükü əl ilə qurulan
-        // sorğu (və ya gələcək API) yad studiyanın `users.id`-sini görüşün
-        // iştirakçı massivinə yazdıra bilir.
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
-                'project_id' => $this->studio->project->id,
-                'title' => 'Yad iştirakçı cəhdi',
-                'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
-                'participants' => [$other->user('designer')->id],
-            ])
-            ->call('create')
-            // Qayda hər elementə tətbiq olunduğu üçün xəta açarı da elementindir.
-            ->assertHasFormErrors(['participants.0']);
-
-        $this->assertNull(
-            $this->inTenant(fn () => Meeting::where('title', 'Yad iştirakçı cəhdi')->first()),
-            'Yad studiyanın işçisi iştirakçı kimi yazıldı.',
-        );
     }
 
     /**
@@ -1230,13 +1049,13 @@ class DocsApprovalsTest extends TestCase
      */
     public function test_meetings_are_scoped_to_the_projects_a_limited_role_belongs_to(): void
     {
-        $foreignMeeting = $this->inTenant(fn () => Meeting::create([
+        $foreignMeeting = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->studio->otherProject->id,
             'title' => 'Üzv olmadığı layihənin görüşü',
             'starts_at' => now()->addDay(),
         ]));
 
-        $ownMeeting = $this->inTenant(fn () => Meeting::create([
+        $ownMeeting = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->studio->project->id,
             'title' => 'Öz layihəsinin görüşü',
             'starts_at' => now()->addDay(),
@@ -1244,20 +1063,19 @@ class DocsApprovalsTest extends TestCase
 
         $this->asStaff('designer');
 
-        $visible = MeetingResource::getEloquentQuery()->pluck('id')->all();
+        $visible = Calendar::meetingQuery()->pluck('id')->all();
 
         $this->assertContains($ownMeeting->id, $visible, 'Öz layihəsinin görüşü siyahıda yoxdur.');
         $this->assertNotContains($foreignMeeting->id, $visible, 'Üzv olmadığı layihənin görüşü siyahıda görünür.');
 
         // Forma dropdown-u da eyni daralmaya tabedir.
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->studio->otherProject->id,
                 'title' => 'Üzv olmadığı layihəyə görüş',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['project_id']);
+            ->assertHasActionErrors(['project_id']);
     }
 
     // ═══════════════════════════════ 7. ÇAT ═══════════════════════════════
@@ -1265,7 +1083,7 @@ class DocsApprovalsTest extends TestCase
     /** Lent layihə üzrə bağlıdır: bir layihənin pollinqi başqasının mesajını verməz. */
     public function test_chat_messages_are_scoped_per_project(): void
     {
-        $foreignMessage = $this->inTenant(fn () => ChatMessage::create([
+        $foreignMessage = $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->otherProject->id,
             'author_type' => 'user',
             'author_id' => $this->studio->user('owner')->id,
@@ -1321,7 +1139,7 @@ class DocsApprovalsTest extends TestCase
         );
 
         // Faktiki davranışın təsdiqi: heyətin yazdığı mesaj müştəriyə görünür.
-        $staffMessage = $this->inTenant(fn () => ChatMessage::create([
+        $staffMessage = $this->inStudio(fn () => ChatMessage::create([
             'project_id' => $this->studio->project->id,
             'author_type' => 'user',
             'author_id' => $this->studio->user('designer')->id,
@@ -1353,7 +1171,7 @@ class DocsApprovalsTest extends TestCase
             ])
             ->assertOk();
 
-        $message = $this->inTenant(fn () => ChatMessage::whereNotNull('attachment_path')->latest('id')->first());
+        $message = $this->inStudio(fn () => ChatMessage::whereNotNull('attachment_path')->latest('id')->first());
 
         $this->assertNotNull($message, 'Əlavəli mesaj yaradılmadı.');
         $this->assertTrue(
@@ -1398,7 +1216,7 @@ class DocsApprovalsTest extends TestCase
 
         // Ön şərt: dizayner `otherProject`-i görə bilmir (üzv deyil).
         $this->assertFalse(
-            $designer->can('view', $this->inTenant(fn () => $this->studio->otherProject->fresh())),
+            $designer->can('view', $this->inStudio(fn () => $this->studio->otherProject->fresh())),
             'Ön şərt pozulub: dizayner ikinci layihəni görə bilir.',
         );
 
@@ -1456,7 +1274,7 @@ class DocsApprovalsTest extends TestCase
     {
         $this->asStaff('project_manager');
 
-        $deliverable = $this->inTenant(fn () => Deliverable::create([
+        $deliverable = $this->inStudio(fn () => Deliverable::create([
             'project_id' => $this->studio->project->id,
             'type' => DeliverableType::Concept->value,
             'title' => 'Render yoxlaması',
@@ -1469,7 +1287,7 @@ class DocsApprovalsTest extends TestCase
             ->assertCanSeeTableRecords([$deliverable]);
 
         // Versiyası OLAN sətir: state enum-dur.
-        $this->inTenant(fn () => app(DeliverableService::class)->createVersion(
+        $this->inStudio(fn () => app(DeliverableService::class)->createVersion(
             $deliverable,
             'deliverables/render-v1.pdf',
             $this->studio->user('designer'),
@@ -1492,7 +1310,7 @@ class DocsApprovalsTest extends TestCase
     {
         $this->asStaff('project_manager');
 
-        $deliverable = $this->inTenant(fn () => Deliverable::create([
+        $deliverable = $this->inStudio(fn () => Deliverable::create([
             'project_id' => $this->studio->project->id,
             'type' => DeliverableType::Concept->value,
             'title' => 'QA2 konsepti',
@@ -1500,14 +1318,14 @@ class DocsApprovalsTest extends TestCase
         ]));
 
         // Versiya yarat → razılaşdırmaya göndər → müştəri təsdiqləyir.
-        $version = $this->inTenant(fn () => app(DeliverableService::class)->createVersion(
+        $version = $this->inStudio(fn () => app(DeliverableService::class)->createVersion(
             $deliverable,
             'deliverables/konsept-v1.pdf',
             $this->studio->user('designer'),
             'İlk versiya',
         ));
 
-        $approval = $this->inTenant(fn () => app(ApprovalService::class)->request(
+        $approval = $this->inStudio(fn () => app(ApprovalService::class)->request(
             $deliverable->fresh(),
             $this->studio->user('project_manager'),
         ));
@@ -1516,11 +1334,11 @@ class DocsApprovalsTest extends TestCase
             ->post(route('portal.approvals.decide', $approval), ['decision' => 'approve'])
             ->assertRedirect();
 
-        $deliverable = $this->inTenant(fn () => $deliverable->fresh());
+        $deliverable = $this->inStudio(fn () => $deliverable->fresh());
 
         $this->assertSame(DeliverableStatus::Approved, $deliverable->status, 'Deliverable təsdiqlənmiş statusa keçmədi.');
 
-        $version = $this->inTenant(fn () => $version->fresh());
+        $version = $this->inStudio(fn () => $version->fresh());
 
         $this->assertSame(
             DeliverableVersionStatus::Locked,
@@ -1558,20 +1376,22 @@ class DocsApprovalsTest extends TestCase
     {
         $this->asStaff('project_manager');
 
-        $this->relationManager(PunchListRelationManager::class)
+        $this->relationManager(SupervisionRelationManager::class)
             ->mountTableAction('create')
             ->setTableActionData([
-                'title' => 'Kafel çatı',
-                'room' => 'Mətbəx',
-                'priority' => PunchIssuePriority::High->value,
-                'status' => PunchIssueStatus::Open->value,
-                // İradlar (köhnə Punch List) artıq bir neçə foto qəbul edir.
-                'photos' => [UploadedFile::fake()->image('qusur.jpg', 20, 20)],
+                'type' => 'issue',
+                'issue' => [
+                    'title' => 'Kafel çatı',
+                    'room' => 'Mətbəx',
+                    'priority' => PunchIssuePriority::High->value,
+                    // İradlar (köhnə Punch List) artıq bir neçə foto qəbul edir.
+                    'photos' => [UploadedFile::fake()->image('qusur.jpg', 20, 20)],
+                ],
             ])
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
-        $issue = $this->inTenant(fn () => PunchListIssue::where('title', 'Kafel çatı')->first());
+        $issue = $this->inStudio(fn () => PunchListIssue::where('title', 'Kafel çatı')->first());
 
         $this->assertNotNull($issue, 'Qüsur yaradılmadı.');
         $photo = $issue->photoPaths()[0] ?? null;
@@ -1582,7 +1402,7 @@ class DocsApprovalsTest extends TestCase
         );
 
         // Statusu dəyişmək YAZMA əməliyyatıdır: üzv olmayan rol edə bilməməlidir.
-        $foreignIssue = $this->inTenant(fn () => PunchListIssue::create([
+        $foreignIssue = $this->inStudio(fn () => PunchListIssue::create([
             'project_id' => $this->studio->otherProject->id,
             'title' => 'Yad layihənin qüsuru',
             'status' => PunchIssueStatus::Open->value,
@@ -1592,16 +1412,16 @@ class DocsApprovalsTest extends TestCase
         $designer = $this->asStaff('designer');
 
         $this->assertTrue(
-            $designer->can('update', $this->inTenant(fn () => $issue->fresh())),
+            $designer->can('update', $this->inStudio(fn () => $issue->fresh())),
             'Öz layihəsinin qüsurunu dəyişə bilmir.',
         );
         $this->assertFalse(
-            $designer->can('update', $this->inTenant(fn () => $foreignIssue->fresh())),
+            $designer->can('update', $this->inStudio(fn () => $foreignIssue->fresh())),
             'Üzv olmadığı layihənin qüsurunu dəyişə bilir.',
         );
 
         // Cədvəl də üzv olmadığı layihənin qüsurunu göstərmir (RM layihəyə bağlıdır).
-        $this->relationManager(PunchListRelationManager::class)
+        $this->relationManager(SupervisionRelationManager::class)
             ->assertCanSeeTableRecords([$issue])
             ->assertCanNotSeeTableRecords([$foreignIssue]);
     }

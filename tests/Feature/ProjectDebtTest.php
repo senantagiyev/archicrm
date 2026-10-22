@@ -8,7 +8,6 @@ use App\Enums\ProjectStatus;
 use App\Filament\Widgets\OwnerStatsOverview;
 use App\Models\Project;
 use App\Services\Finance\ProjectFinanceService;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -92,7 +91,6 @@ class ProjectDebtTest extends TestCase
         $this->projectWith(approvedWork: 1000, paid: 0);
 
         $this->actingAs($this->studio->user('owner'));
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         $totalDebt = Project::whereNotIn('status', [ProjectStatus::Archived->value])
             ->where('debt', '>', 0)
@@ -117,7 +115,7 @@ class ProjectDebtTest extends TestCase
      */
     private function projectWith(float $approvedWork, float $paid): Project
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, function () use ($approvedWork, $paid) {
+        return value(function () use ($approvedWork, $paid) {
             $project = Project::create([
                 'client_id' => $this->studio->client->id,
                 'name' => 'Borc ssenarisi '.uniqid(),

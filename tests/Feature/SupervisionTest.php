@@ -2,18 +2,22 @@
 
 namespace Tests\Feature;
 
+use App\Enums\AccessLevel;
 use App\Enums\DiaryEntryKind;
+use App\Enums\Domain;
 use App\Enums\PunchIssueStatus;
+use App\Filament\Resources\ProjectResource;
 use App\Filament\Resources\ProjectResource\Pages\EditProject;
-use App\Filament\Resources\ProjectResource\RelationManagers\DiaryRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\PunchListRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\DiaryEntry;
 use App\Models\PunchListIssue;
+use App\Models\Role;
+use App\Models\Supervision\SupervisionEntry;
 use App\Models\User;
 use App\Notifications\PunchIssueAssigned;
 use App\Services\Supervision\PunchIssueTimeline;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -50,7 +54,6 @@ class SupervisionTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -63,16 +66,20 @@ class SupervisionTest extends TestCase
         $designer = $this->studio->user('designer');
 
         $this->issues()
-            ->assertSee('İradlar')
+            ->assertSee('Əlavə et')
             ->callTableAction('create', data: [
-                'title' => 'Mətbəxdə kafel çatlayıb',
-                'photos' => [UploadedFile::fake()->image('kafel.jpg', 40, 40)],
-                'responsible_user_id' => $designer->id,
-                'due_date' => now()->addDays(3)->toDateString(),
+                'type' => SupervisionEntry::TYPE_ISSUE,
+                'issue' => [
+                    'title' => 'Mətbəxdə kafel çatlayıb',
+                    'photos' => [UploadedFile::fake()->image('kafel.jpg', 40, 40)],
+                    'responsible_user_id' => $designer->id,
+                    'due_date' => now()->addDays(3)->toDateString(),
+                    'priority' => 'normal',
+                ],
             ])
             ->assertHasNoTableActionErrors();
 
-        $issue = $this->inTenant(fn () => PunchListIssue::sole());
+        $issue = $this->inStudio(fn () => PunchListIssue::sole());
 
         $this->assertSame('Mətbəxdə kafel çatlayıb', $issue->title);
         $this->assertSame($designer->id, $issue->responsible_user_id);
@@ -127,7 +134,7 @@ class SupervisionTest extends TestCase
         $this->assertNotNull($issue->closed_at);
 
         // Tarixçə: yaradılış → nəticə → bağlanma + şərh, kim və nə vaxt.
-        $timeline = $this->inTenant(fn () => app(PunchIssueTimeline::class)->for($issue->fresh()));
+        $timeline = $this->inStudio(fn () => app(PunchIssueTimeline::class)->for($issue->fresh()));
         $titles = $timeline->pluck('title')->all();
 
         $this->assertContains('İrad qeydə alındı', $titles);
@@ -158,7 +165,7 @@ class SupervisionTest extends TestCase
     {
         $designer = $this->studio->user('designer');
         $issue = $this->issue('Plintus qopub', $designer);
-        $this->inTenant(fn () => $issue->recordResolution($designer, 'Yapışdırıldı.'));
+        $this->inStudio(fn () => $issue->recordResolution($designer, 'Yapışdırıldı.'));
 
         $this->asStaff('project_manager');
 
@@ -190,20 +197,21 @@ class SupervisionTest extends TestCase
         $designer = $this->studio->user('designer');
 
         $this->visits()
-            ->assertSee('Səfərlər və hesabatlar')
             ->callTableAction('create', data: [
-                'kind' => DiaryEntryKind::Visit->value,
-                'visited_on' => today()->toDateString(),
-                'body' => 'Obyektə səfər: mətbəx və dəhliz yoxlanıldı.',
-                'status' => 'new',
-                'photos' => [
-                    UploadedFile::fake()->image('metbex.jpg', 40, 40),
-                    UploadedFile::fake()->image('dehliz.jpg', 40, 40),
+                'type' => DiaryEntryKind::Visit->value,
+                'diary' => [
+                    'visited_on' => today()->toDateString(),
+                    'body' => 'Obyektə səfər: mətbəx və dəhliz yoxlanıldı.',
+                    'status' => 'new',
+                    'photos' => [
+                        UploadedFile::fake()->image('metbex.jpg', 40, 40),
+                        UploadedFile::fake()->image('dehliz.jpg', 40, 40),
+                    ],
                 ],
             ])
             ->assertHasNoTableActionErrors();
 
-        $visit = $this->inTenant(fn () => DiaryEntry::sole());
+        $visit = $this->inStudio(fn () => DiaryEntry::sole());
         $this->assertSame(DiaryEntryKind::Visit, $visit->kind);
         $this->assertSame(today()->toDateString(), $visit->visited_on->toDateString());
         [$kitchen, $hall] = $visit->photoPaths();
@@ -218,7 +226,7 @@ class SupervisionTest extends TestCase
             ])
             ->assertHasNoTableActionErrors();
 
-        $issue = $this->inTenant(fn () => PunchListIssue::sole());
+        $issue = $this->inStudio(fn () => PunchListIssue::sole());
         $this->assertSame($visit->id, $issue->diary_entry_id);
         $this->assertSame([$hall], $issue->photoPaths(), 'Foto yolu irada keçmədi.');
         $this->assertSame(PunchIssueStatus::Assigned, $issue->status);
@@ -232,14 +240,14 @@ class SupervisionTest extends TestCase
             'photos' => ['punchlist/yad.jpg'],
         ]);
 
-        $leaked = $this->inTenant(fn () => PunchListIssue::where('title', 'Yad foto')->get())
+        $leaked = $this->inStudio(fn () => PunchListIssue::where('title', 'Yad foto')->get())
             ->contains(fn (PunchListIssue $other) => in_array('punchlist/yad.jpg', $other->photoPaths(), true));
         $this->assertFalse($leaked, 'Yad fayl yolu irada yazıldı.');
     }
 
     public function test_legacy_single_photo_columns_stay_readable(): void
     {
-        $issue = $this->inTenant(fn () => PunchListIssue::create([
+        $issue = $this->inStudio(fn () => PunchListIssue::create([
             'project_id' => $this->studio->project->id,
             'title' => 'Köhnə qüsur',
             'photo_url' => 'punchlist/kohne.jpg',
@@ -250,11 +258,150 @@ class SupervisionTest extends TestCase
         $this->assertSame(['punchlist/kohne-hell.jpg'], $issue->resolvedPhotoPaths());
     }
 
+    // ═══════════════ Vahid siyahı (sahibkar, 2026-10-22, bənd 8) ═══════════════
+
+    public function test_the_supervision_tab_is_one_manager_and_old_links_still_land_on_it(): void
+    {
+        $this->assertSame(SupervisionRelationManager::class, ProjectResource::getRelations()['supervision']);
+        $this->assertStringContainsString('relation=supervision', PunchListRelationManager::urlFor($this->studio->project));
+        $this->assertSame(
+            SupervisionRelationManager::urlFor($this->studio->project),
+            PunchListRelationManager::urlFor($this->studio->project),
+        );
+    }
+
+    public function test_visits_reports_and_issues_share_one_timeline_with_a_type_filter(): void
+    {
+        $visit = $this->diary(DiaryEntryKind::Visit, 'Səfər qeydi', '2026-10-01');
+        $report = $this->diary(DiaryEntryKind::Report, 'Hesabat qeydi', '2026-10-05');
+        $issue = $this->issue('Kafel çatlayıb', $this->studio->user('designer'));
+
+        $this->asStaff('project_manager');
+
+        $this->supervision()
+            ->assertCanSeeTableRecords([$visit, $report, $issue])
+            ->assertSee(['Səfər', 'Hesabat', 'İrad'])
+            ->filterTable('type', SupervisionEntry::TYPE_ISSUE)
+            ->assertCanSeeTableRecords([$issue])
+            ->assertCanNotSeeTableRecords([$visit, $report])
+            ->filterTable('type', SupervisionEntry::TYPE_VISIT)
+            ->assertCanSeeTableRecords([$visit])
+            ->assertCanNotSeeTableRecords([$report, $issue])
+            ->filterTable('type', SupervisionEntry::TYPE_REPORT)
+            ->assertCanSeeTableRecords([$report])
+            ->assertCanNotSeeTableRecords([$visit, $issue]);
+
+        // Sətir əməliyyatları növə görədir.
+        $this->supervision()
+            ->assertTableActionVisible('createIssue', $visit)
+            ->assertTableActionHidden('createIssue', $issue)
+            ->assertTableActionVisible('recordResolution', $issue)
+            ->assertTableActionHidden('recordResolution', $visit)
+            ->assertTableActionVisible('publish', $report)
+            ->assertTableActionHidden('publish', $issue)
+            ->assertTableActionVisible('changesAndDecisions', $issue)
+            ->assertTableActionHidden('changesAndDecisions', $visit);
+    }
+
+    public function test_diary_entries_are_published_edited_and_deleted_from_the_unified_list(): void
+    {
+        $report = $this->diary(DiaryEntryKind::Report, 'Aylıq hesabat', '2026-10-05');
+        $this->asStaff('project_manager');
+
+        $this->supervision()
+            ->callTableAction('publish', $report)
+            ->assertHasNoTableActionErrors();
+        $this->assertNotNull($report->fresh()->published_at);
+
+        $this->supervision()
+            ->callTableAction('changeStatus', $report, data: ['status' => 'done'])
+            ->assertHasNoTableActionErrors();
+        $this->assertSame('done', $report->fresh()->status->value);
+
+        $this->supervision()
+            ->mountTableAction('edit', $report)
+            ->assertTableActionDataSet(['body' => 'Aylıq hesabat', 'kind' => DiaryEntryKind::Report->value])
+            ->setTableActionData(['body' => 'Aylıq hesabat (yenilənib)', 'kind' => DiaryEntryKind::Visit->value])
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors();
+        $this->assertSame('Aylıq hesabat (yenilənib)', $report->fresh()->body);
+        $this->assertSame(DiaryEntryKind::Visit, $report->fresh()->kind);
+
+        $this->supervision()
+            ->callTableAction('unpublish', $report)
+            ->assertHasNoTableActionErrors();
+        $this->assertNull($report->fresh()->published_at);
+
+        $this->supervision()->callTableAction('delete', $report);
+        $this->assertNull($this->inStudio(fn () => DiaryEntry::find($report->id)));
+    }
+
+    public function test_issues_are_edited_and_deleted_from_the_unified_list(): void
+    {
+        $issue = $this->issue('Qapı', $this->studio->user('designer'));
+        $this->asStaff('project_manager');
+
+        $this->supervision()
+            ->mountTableAction('edit', $issue)
+            ->assertTableActionDataSet(['title' => 'Qapı'])
+            ->setTableActionData(['title' => 'Qapı tənzimlənməyib', 'room' => 'Dəhliz'])
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors();
+        $this->assertSame('Qapı tənzimlənməyib', $issue->fresh()->title);
+        $this->assertSame('Dəhliz', $issue->fresh()->room);
+
+        $this->supervision()->callTableAction('delete', $issue);
+        $this->assertNull($this->inStudio(fn () => PunchListIssue::find($issue->id)));
+    }
+
+    /** Görə bilmədiyi növün sətirləri vahid siyahıya da düşmür. */
+    public function test_a_role_without_the_diary_domain_sees_only_issues(): void
+    {
+        $visit = $this->diary(DiaryEntryKind::Visit, 'Gizli səfər', '2026-10-01');
+        $issue = $this->issue('Görünən irad', $this->studio->user('designer'));
+
+        $role = $this->inStudio(fn () => Role::create([
+            'key' => 'yalniz_iradlar',
+            'name' => 'Yalnız iradlar',
+            'levels' => [
+                Domain::Projects->value => AccessLevel::View->value,
+                Domain::StagesTasks->value => AccessLevel::Edit->value,
+                Domain::FilesDocuments->value => AccessLevel::None->value,
+            ],
+            'own_projects_only' => false,
+            'is_system' => false,
+            'active' => true,
+        ]));
+        $this->studio->user('visualizer')->forceFill(['role_id' => $role->id])->save();
+
+        $this->asStaff('visualizer');
+
+        $this->supervision()
+            ->assertCanSeeTableRecords([$issue])
+            ->assertCanNotSeeTableRecords([$visit]);
+    }
+
     // ═══════════════════════ Köməkçilər ═══════════════════════
+
+    private function diary(DiaryEntryKind $kind, string $body, string $date): DiaryEntry
+    {
+        return $this->inStudio(fn () => DiaryEntry::create([
+            'project_id' => $this->studio->project->id,
+            'author_user_id' => $this->studio->user('project_manager')->id,
+            'kind' => $kind->value,
+            'visited_on' => $date,
+            'body' => $body,
+        ]));
+    }
+
+    private function supervision(): Testable
+    {
+        return $this->issues();
+    }
 
     private function issue(string $title, ?User $responsible): PunchListIssue
     {
-        return $this->inTenant(fn () => PunchListIssue::create([
+        return $this->inStudio(fn () => PunchListIssue::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
             'responsible_user_id' => $responsible?->id,
@@ -265,7 +412,7 @@ class SupervisionTest extends TestCase
 
     private function issues(): Testable
     {
-        return Livewire::test(PunchListRelationManager::class, [
+        return Livewire::test(SupervisionRelationManager::class, [
             'ownerRecord' => $this->studio->project,
             'pageClass' => EditProject::class,
         ]);
@@ -273,7 +420,7 @@ class SupervisionTest extends TestCase
 
     private function visits(): Testable
     {
-        return Livewire::test(DiaryRelationManager::class, [
+        return Livewire::test(SupervisionRelationManager::class, [
             'ownerRecord' => $this->studio->project,
             'pageClass' => EditProject::class,
         ]);
@@ -291,13 +438,12 @@ class SupervisionTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 }

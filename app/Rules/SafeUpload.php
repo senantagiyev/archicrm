@@ -15,6 +15,19 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
  */
 class SafeUpload implements ValidationRule
 {
+    /**
+     * Bütün yükləmə nöqtələrinin vahid limiti — 100 MB (KB ilə, Laravel `max:`
+     * və Filament `maxSize()` vahidi). Livewire müvəqqəti yükləmə qaydası
+     * (`config/livewire.php`) eyni rəqəmi işlədir.
+     */
+    public const MAX_KILOBYTES = 102400;
+
+    /** Laravel validasiya qaydası: `max:102400`. */
+    public static function maxRule(): string
+    {
+        return 'max:'.self::MAX_KILOBYTES;
+    }
+
     /** Extensions we never accept, whatever the declared type. */
     private const BLOCKED_EXTENSIONS = [
         'svg', 'svgz', 'html', 'htm', 'xhtml', 'xml', 'js', 'mjs', 'php', 'phtml',

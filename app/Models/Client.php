@@ -5,7 +5,6 @@ namespace App\Models;
 use App\Enums\ClientSource;
 use App\Enums\ClientStatus;
 use App\Enums\ProjectStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -16,7 +15,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Client extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity, SoftDeletes;
+    use HasFactory, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'name', 'company', 'phone', 'whatsapp', 'telegram', 'email',
@@ -48,14 +47,10 @@ class Client extends Model
         // əlaqə jurnalı və portal girişi sahibsiz işləməyə davam edirdi.
         // Supplier::booted() etalonundakı kimi silmə qabaqcadan bloklanır.
         static::deleting(function (self $client): void {
-            $liveProjects = $client->projects()
-                ->whereNotIn('status', [ProjectStatus::Done->value, ProjectStatus::Archived->value])
-                ->count();
+            $liveProjects = $client->liveProjectsCount();
 
             if ($liveProjects > 0) {
-                throw new \RuntimeException(
-                    "Bu müştərinin {$liveProjects} tamamlanmamış layihəsi var — əvvəlcə layihələri bitirin, arxivləyin və ya başqa müştəriyə köçürün."
-                );
+                throw new \RuntimeException(self::deletionBlockedMessage($liveProjects));
             }
         });
 
@@ -69,6 +64,23 @@ class Client extends Model
         static::deleted(function (self $client): void {
             $client->clientUsers()->get()->each->delete();
         });
+    }
+
+    /**
+     * Tamamlanmamış (bitməmiş və arxivlənməmiş) layihələrin sayı — müştərini
+     * silməyə mane olan şərt. Admin paneli silmədən ƏVVƏL bunu soruşur ki,
+     * istifadəçi istisna əvəzinə aydın mesaj görsün.
+     */
+    public function liveProjectsCount(): int
+    {
+        return $this->projects()
+            ->whereNotIn('status', [ProjectStatus::Done->value, ProjectStatus::Archived->value])
+            ->count();
+    }
+
+    public static function deletionBlockedMessage(int $liveProjects): string
+    {
+        return "Bu müştərinin {$liveProjects} tamamlanmamış layihəsi var — əvvəlcə layihələri bitirin, arxivləyin və ya başqa müştəriyə köçürün.";
     }
 
     public function responsible(): BelongsTo

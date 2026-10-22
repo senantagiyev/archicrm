@@ -7,7 +7,6 @@ use App\Enums\DocumentType;
 use App\Models\Brief;
 use App\Models\BriefQuestion;
 use App\Services\Brief\BriefService;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -40,7 +39,7 @@ class TechnicalSpecTest extends TestCase
 
     private function submittedBrief(): Brief
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, function () {
+        return value(function () {
             $brief = BriefFixture::present($this->studio->project);
 
             $brief->answers()->create([
@@ -60,9 +59,7 @@ class TechnicalSpecTest extends TestCase
     {
         $brief = $this->submittedBrief();
 
-        $document = app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => app(BriefService::class)->buildTechnicalSpec($brief),
+        $document = value(fn () => app(BriefService::class)->buildTechnicalSpec($brief),
         );
 
         $this->assertSame(DocumentType::TechnicalSpec, $document->type);
@@ -78,7 +75,7 @@ class TechnicalSpecTest extends TestCase
     {
         $brief = $this->submittedBrief();
 
-        [$first, $second] = app(TenantContext::class)->actingAs($this->studio->tenant->id, function () use ($brief) {
+        [$first, $second] = value(function () use ($brief) {
             $service = app(BriefService::class);
 
             return [$service->buildTechnicalSpec($brief), $service->buildTechnicalSpec($brief)];
@@ -94,9 +91,7 @@ class TechnicalSpecTest extends TestCase
     {
         $brief = $this->submittedBrief();
 
-        $document = app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => app(BriefService::class)->buildTechnicalSpec($brief),
+        $document = value(fn () => app(BriefService::class)->buildTechnicalSpec($brief),
         );
 
         $name = basename($document->file_path, '.pdf');
@@ -109,9 +104,7 @@ class TechnicalSpecTest extends TestCase
     {
         $brief = $this->submittedBrief();
 
-        $document = app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => app(BriefService::class)->buildTechnicalSpec($brief),
+        $document = value(fn () => app(BriefService::class)->buildTechnicalSpec($brief),
         );
 
         $this->actingAs($this->studio->portalUser, 'customer')

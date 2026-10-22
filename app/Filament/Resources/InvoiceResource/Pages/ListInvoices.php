@@ -21,9 +21,19 @@ class ListInvoices extends ListRecords
         ];
     }
 
+    /** Faktura ilə ödəniş arasındakı fərq mühasib üçün açıq yazılır. */
+    public function getSubheading(): ?string
+    {
+        return 'Hesab-faktura müştəriyə verilən sənəddir. Pulun daxil olması «Ödənişlər» bölməsində qeyd olunur — '
+            .'Maliyyə icmalı, borc və gecikmələr yalnız ödənişlərdən hesablanır.';
+    }
+
     public function getTabs(): array
     {
-        $counts = Invoice::query()
+        // Resurs sorğusu ilə (ExpenseResource-dakı kimi): `Invoice::query()` «yalnız
+        // öz layihələri» süzgəcindən yan keçirdi və menecer görmədiyi fakturaların
+        // sayını nişanlarda görürdü.
+        $counts = static::getResource()::getEloquentQuery()
             ->selectRaw('status, count(*) as c')
             ->groupBy('status')
             ->pluck('c', 'status');

@@ -2,9 +2,10 @@
 
 namespace App\Filament\Resources;
 
-use App\Enums\StaffRole;
 use App\Filament\Resources\TranslationResource\Pages;
 use App\Models\Translation;
+use App\Models\User;
+use App\Policies\TranslationPolicy;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Resources\Resource;
@@ -36,8 +37,7 @@ class TranslationResource extends Resource
     {
         $user = auth()->user();
 
-        return $user?->role === StaffRole::Owner
-            && (bool) $user->getAttribute('is_platform_admin');
+        return $user instanceof User && TranslationPolicy::governs($user);
     }
 
     public static function form(Schema $form): Schema

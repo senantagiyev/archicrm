@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\ChangeRequestStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -16,7 +15,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class ChangeRequest extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity;
+    use HasFactory, LogsActivity;
 
     /** Dəyişikliyi kim istədi — forma, cədvəl və süzgəc eyni siyahını işlədir. */
     public const REQUESTERS = [

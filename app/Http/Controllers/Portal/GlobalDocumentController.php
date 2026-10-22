@@ -20,6 +20,7 @@ class GlobalDocumentController extends Controller
     public function index(): View
     {
         $projectIds = $this->clientProjects()->pluck('projects.id');
+        $this->markSectionSeen('documents');
 
         $documents = Document::query()
             ->whereIn('project_id', $projectIds)

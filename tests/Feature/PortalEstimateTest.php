@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\BudgetLine;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -32,7 +31,7 @@ class PortalEstimateTest extends TestCase
 
         $this->studio = StudioWorld::make('estimate');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             // Studiyanın daxili sətri — müştəri bunu HEÇ YERDƏ görməməlidir.
             $this->internalLine = $this->studio->project->budgetLines()->create([
                 'work_type' => 'Daxili marja', 'unit' => 'ədəd', 'qty' => 1,

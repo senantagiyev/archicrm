@@ -31,6 +31,13 @@
     // Tab bar, səhifə başlığı və <main> EYNİ konteynerdən keçir — əks halda geniş
     // ekranda tablar sol kənardan, məzmun isə mərkəzdən başlayırdı.
     $container = 'mx-auto w-full max-w-[1180px] px-5 lg:px-8';
+
+    // Rəqəm nişanları — view composer verir (AppServiceProvider → PortalBadges).
+    // Gözləyən (qərar tələb edən) və «yeni» nişanların izahı fərqlidir.
+    $badges = $portalBadges ?? null;
+    $navBadges = $badges['nav'] ?? [];
+    $tabBadges = $project ? ($badges['projects'][$project->id] ?? []) : [];
+    $waitingBadges = ['approvals', 'overview', 'brief'];
 @endphp
 
 <!DOCTYPE html>
@@ -74,6 +81,7 @@
                           {{ $navActive === $key ? 'bg-yellow font-semibold text-on-yellow' : 'font-medium text-sidebar-ink/70 hover:bg-sidebar-ink/8 hover:text-sidebar-ink' }}">
                     <svg width="20" height="20" class="shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
                     <span class="truncate">{{ $label }}</span>
+                    <x-portal.badge :count="$navBadges[$key] ?? 0" :waiting="in_array($key, $waitingBadges, true)" class="ml-auto" data-nav-badge="{{ $key }}" />
                 </a>
             @endforeach
         </nav>
@@ -132,7 +140,9 @@
                         <option value="" selected disabled>{{ $tabActive === 'chat' ? $chatLink['label'] : t('portal.sections_menu') }}</option>
                     @endif
                     @foreach ($tabs as $key => $tab)
-                        <option value="{{ $tab['available'] ? $tab['url'] : '' }}" @selected($tabActive === $key) @disabled(! $tab['available'])>{{ $loop->iteration }}. {{ $tab['label'] }}</option>
+                        {{-- <option> HTML qəbul etmir — nişan etiketə mətn kimi əlavə olunur: «4. Fayllar (3)». --}}
+                        @php $optionBadge = \App\Services\Portal\PortalBadges::label($tabBadges[$key] ?? 0); @endphp
+                        <option value="{{ $tab['available'] ? $tab['url'] : '' }}" @selected($tabActive === $key) @disabled(! $tab['available'])>{{ $loop->iteration }}. {{ $tab['label'] }}{{ $optionBadge !== null ? ' ('.$optionBadge.')' : '' }}</option>
                     @endforeach
                 </select>
                 <a href="{{ $chatLink['url'] }}" data-nav-chat
@@ -149,9 +159,10 @@
             <nav class="flex items-center gap-1 overflow-x-auto border-t border-sidebar-ink/10 px-2 py-2">
                 @foreach ($nav as $key => [$url, $label, $icon])
                     <a href="{{ $url }}"
-                       class="relative whitespace-nowrap rounded-[10px] px-3 py-1.5 text-[14px] font-semibold
+                       class="relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 py-1.5 text-[14px] font-semibold
                               {{ $navActive === $key ? 'bg-yellow text-on-yellow' : 'text-sidebar-ink/65' }}">
                         {{ $label }}
+                        <x-portal.badge :count="$navBadges[$key] ?? 0" :waiting="in_array($key, $waitingBadges, true)" />
                     </a>
                 @endforeach
             </nav>
@@ -248,7 +259,12 @@
                                     <span data-chat-dot hidden class="absolute -right-1 -top-0.5 inline-block h-2 w-2 rounded-pill bg-danger"></span>
                                 @endif
                             </span>
-                            <span class="whitespace-nowrap">{{ $label }}</span>
+                            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                {{ $label }}
+                                @if ($key !== 'chat')
+                                    <x-portal.badge :count="$tabBadges[$key] ?? 0" :waiting="in_array($key, $waitingBadges, true)" data-tab-badge="{{ $key }}" />
+                                @endif
+                            </span>
                         </{{ $available ? 'a' : 'span' }}>
                     @endforeach
                 </nav>

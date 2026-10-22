@@ -5,9 +5,8 @@ namespace Tests\Feature\Fix;
 use App\Enums\ClientSource;
 use App\Enums\LeadStatus;
 use App\Enums\ProjectStatus;
+use App\Filament\Pages\Calendar;
 use App\Filament\Resources\LeadResource;
-use App\Filament\Resources\MeetingResource\Pages\CreateMeeting;
-use App\Filament\Resources\MeetingResource\Pages\ListMeetings;
 use App\Models\Client;
 use App\Models\ClientUser;
 use App\Models\Lead;
@@ -15,7 +14,6 @@ use App\Models\Meeting;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
@@ -48,15 +46,14 @@ class CrmModulesFixTest extends TestCase
         $user = $this->alfa->user($role);
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->alfa->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->alfa->tenant->id, $callback);
+        return value($callback);
     }
 
     // =====================================================================
@@ -67,12 +64,12 @@ class CrmModulesFixTest extends TestCase
     {
         $this->assertTrue(Schema::hasColumn('leads', 'client_id'), 'Lid → müştəri izi sütunu yoxdur.');
 
-        $lead = $this->inTenant(fn () => Lead::create([
+        $lead = $this->inStudio(fn () => Lead::create([
             'first_name' => 'Nigar', 'last_name' => 'Həsənova',
             'phone' => '+994501234567', 'status' => LeadStatus::Negotiation->value,
         ]));
 
-        $first = $this->inTenant(fn () => LeadResource::convertToClient($lead));
+        $first = $this->inStudio(fn () => LeadResource::convertToClient($lead));
 
         $this->assertTrue($first->wasRecentlyCreated);
         $this->assertSame($first->id, $lead->fresh()->client_id, 'Konversiya izi yazılmır.');
@@ -80,11 +77,11 @@ class CrmModulesFixTest extends TestCase
 
         // Operator statusu geri çevirir — düymə yenidən görünür.
         $lead->update(['status' => LeadStatus::Negotiation->value]);
-        $second = $this->inTenant(fn () => LeadResource::convertToClient($lead->fresh()));
+        $second = $this->inStudio(fn () => LeadResource::convertToClient($lead->fresh()));
 
         $this->assertSame($first->id, $second->id, 'İkinci konversiya yeni müştəri yaratdı.');
         $this->assertFalse($second->wasRecentlyCreated, 'Mövcud müştəri "yeni yaradıldı" kimi qaytarılır.');
-        $this->assertSame(1, $this->inTenant(
+        $this->assertSame(1, $this->inStudio(
             fn () => Client::where('name', 'Nigar Həsənova')->count()
         ), 'Dublikat müştəri yarandı.');
         // Status yenidən "Qazanılıb" olur.
@@ -94,15 +91,15 @@ class CrmModulesFixTest extends TestCase
     /** Bağlı müştəri silinibsə lid dalanda qalmır: yeni müştəri yaranır və iz yenilənir. */
     public function test_lead_can_be_reconverted_when_the_linked_client_was_deleted(): void
     {
-        $lead = $this->inTenant(fn () => Lead::create([
+        $lead = $this->inStudio(fn () => Lead::create([
             'first_name' => 'Kamran', 'status' => LeadStatus::Negotiation->value,
         ]));
 
-        $first = $this->inTenant(fn () => LeadResource::convertToClient($lead));
+        $first = $this->inStudio(fn () => LeadResource::convertToClient($lead));
         // Layihəsi olmayan müştəri silinə bilir.
-        $this->inTenant(fn () => Client::find($first->id)->delete());
+        $this->inStudio(fn () => Client::find($first->id)->delete());
 
-        $second = $this->inTenant(fn () => LeadResource::convertToClient($lead->fresh()));
+        $second = $this->inStudio(fn () => LeadResource::convertToClient($lead->fresh()));
 
         $this->assertTrue($second->wasRecentlyCreated);
         $this->assertNotSame($first->id, $second->id);
@@ -115,12 +112,12 @@ class CrmModulesFixTest extends TestCase
 
     public function test_unknown_lead_source_falls_back_to_other_and_keeps_the_original_text(): void
     {
-        $lead = $this->inTenant(fn () => Lead::create([
+        $lead = $this->inStudio(fn () => Lead::create([
             'first_name' => 'Kamran', 'lead_source' => 'tiktok-reklam',
             'status' => LeadStatus::New->value, 'notes' => 'Qeyd mətni',
         ]));
 
-        $client = $this->inTenant(fn () => LeadResource::convertToClient($lead))->fresh();
+        $client = $this->inStudio(fn () => LeadResource::convertToClient($lead))->fresh();
 
         $this->assertSame(ClientSource::Other, $client->source, 'Tanınmayan mənbə yenə null-a düşür.');
         $this->assertStringContainsString('tiktok-reklam', $client->notes, 'Orijinal mənbə mətni itdi.');
@@ -131,12 +128,12 @@ class CrmModulesFixTest extends TestCase
     /** Etibarlı mənbə dəyişdirilmir, qeydə də əlavə yazılmır. */
     public function test_known_lead_source_is_mapped_exactly(): void
     {
-        $lead = $this->inTenant(fn () => Lead::create([
+        $lead = $this->inStudio(fn () => Lead::create([
             'first_name' => 'Rəşad', 'lead_source' => 'instagram',
             'status' => LeadStatus::New->value, 'notes' => 'Qeyd',
         ]));
 
-        $client = $this->inTenant(fn () => LeadResource::convertToClient($lead))->fresh();
+        $client = $this->inStudio(fn () => LeadResource::convertToClient($lead))->fresh();
 
         $this->assertSame(ClientSource::Instagram, $client->source);
         $this->assertSame('Qeyd', $client->notes);
@@ -145,11 +142,11 @@ class CrmModulesFixTest extends TestCase
     /** Mənbə boş olanda köhnə davranış qalır: null, qeydə əlavə yoxdur. */
     public function test_empty_lead_source_stays_null(): void
     {
-        $lead = $this->inTenant(fn () => Lead::create([
+        $lead = $this->inStudio(fn () => Lead::create([
             'first_name' => 'Aygün', 'status' => LeadStatus::New->value,
         ]));
 
-        $client = $this->inTenant(fn () => LeadResource::convertToClient($lead))->fresh();
+        $client = $this->inStudio(fn () => LeadResource::convertToClient($lead))->fresh();
 
         $this->assertNull($client->source);
         $this->assertNull($client->notes);
@@ -165,14 +162,14 @@ class CrmModulesFixTest extends TestCase
         $projectId = $this->alfa->project->id;
 
         try {
-            $this->inTenant(fn () => Client::find($clientId)->delete());
+            $this->inStudio(fn () => Client::find($clientId)->delete());
             $this->fail('Aktiv layihəsi olan müştəri silindi — guard işləmir.');
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString('layihə', $e->getMessage());
         }
 
-        $this->assertNotNull($this->inTenant(fn () => Client::find($clientId)), 'Müştəri silindi.');
-        $this->assertNotNull($this->inTenant(fn () => Project::find($projectId)));
+        $this->assertNotNull($this->inStudio(fn () => Client::find($clientId)), 'Müştəri silindi.');
+        $this->assertNotNull($this->inStudio(fn () => Project::find($projectId)));
         $this->assertDatabaseHas('clients', ['id' => $clientId, 'deleted_at' => null]);
     }
 
@@ -180,11 +177,11 @@ class CrmModulesFixTest extends TestCase
     public function test_draft_and_on_hold_projects_also_block_client_deletion(): void
     {
         foreach ([ProjectStatus::Draft, ProjectStatus::OnHold] as $status) {
-            $this->inTenant(fn () => Project::find($this->alfa->project->id)->update(['status' => $status->value]));
+            $this->inStudio(fn () => Project::find($this->alfa->project->id)->update(['status' => $status->value]));
 
             $blocked = false;
             try {
-                $this->inTenant(fn () => Client::find($this->alfa->client->id)->delete());
+                $this->inStudio(fn () => Client::find($this->alfa->client->id)->delete());
             } catch (\RuntimeException) {
                 $blocked = true;
             }
@@ -198,10 +195,10 @@ class CrmModulesFixTest extends TestCase
     /** Tamamlanmış/arxiv layihə tarixçədir — müştəri silinə bilir. */
     public function test_client_with_only_finished_projects_can_be_deleted(): void
     {
-        $this->inTenant(fn () => Project::find($this->alfa->project->id)
+        $this->inStudio(fn () => Project::find($this->alfa->project->id)
             ->update(['status' => ProjectStatus::Archived->value]));
 
-        $this->inTenant(fn () => Client::find($this->alfa->client->id)->delete());
+        $this->inStudio(fn () => Client::find($this->alfa->client->id)->delete());
 
         $this->assertSoftDeleted('clients', ['id' => $this->alfa->client->id]);
     }
@@ -215,13 +212,13 @@ class CrmModulesFixTest extends TestCase
         $portalUserId = $this->alfa->portalUser->id;
 
         // Silmə mümkün olsun deyə layihə arxivləşdirilir.
-        $this->inTenant(fn () => Project::find($this->alfa->project->id)
+        $this->inStudio(fn () => Project::find($this->alfa->project->id)
             ->update(['status' => ProjectStatus::Archived->value]));
 
-        $this->inTenant(fn () => Client::find($this->alfa->client->id)->delete());
+        $this->inStudio(fn () => Client::find($this->alfa->client->id)->delete());
 
         $this->assertSoftDeleted('client_users', ['id' => $portalUserId]);
-        $this->assertNull($this->inTenant(fn () => ClientUser::find($portalUserId)));
+        $this->assertNull($this->inStudio(fn () => ClientUser::find($portalUserId)));
         // Başqa müştərinin portal hesabı toxunulmur.
         $this->assertDatabaseHas('client_users', [
             'id' => $this->alfa->secondPortalUser->id, 'deleted_at' => null,
@@ -237,8 +234,8 @@ class CrmModulesFixTest extends TestCase
         $owner = $this->asStaff('owner');
         $designer = $this->alfa->user('designer');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Eskiz təqdimatı',
                 'starts_at' => now()->addDay()->setTime(10, 0)->format('Y-m-d H:i:s'),
@@ -246,46 +243,45 @@ class CrmModulesFixTest extends TestCase
                 'participants' => [$owner->id, $designer->id],
                 'recording_link' => 'https://rec.test/protokol-1',
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
 
-        $meeting = $this->inTenant(fn () => Meeting::where('title', 'Eskiz təqdimatı')->first());
+        $meeting = $this->inStudio(fn () => Meeting::where('title', 'Eskiz təqdimatı')->first());
 
         $this->assertNotNull($meeting);
         $this->assertSame([$owner->id, $designer->id], array_map('intval', $meeting->participants));
         $this->assertSame('https://rec.test/protokol-1', $meeting->recording_link);
 
         // Cədvəldə id yox, ad göstərilir.
-        $names = $this->inTenant(fn () => $meeting->participantNames());
+        $names = $this->inStudio(fn () => $meeting->participantNames());
         $this->assertContains($owner->name, $names);
         $this->assertContains($designer->name, $names);
     }
 
-    /** Cədvəl sütunu id-ləri deyil, adları bir sətirdə göstərir. */
-    public function test_meeting_table_shows_participant_names(): void
+    /** Təqvimdəki redaktə modalı iştirakçıları id ilə doldurur (seçim adları göstərir). */
+    public function test_meeting_edit_modal_keeps_its_participants(): void
     {
         $owner = $this->asStaff('owner');
         $designer = $this->alfa->user('designer');
 
-        $this->inTenant(fn () => Meeting::create([
+        $meeting = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->alfa->project->id, 'title' => 'Sütun testi',
             'starts_at' => now()->addDay(), 'participants' => [$owner->id, $designer->id],
         ]));
 
-        Livewire::test(ListMeetings::class)
-            ->assertOk()
-            ->assertSee($owner->name.', '.$designer->name);
+        Livewire::test(Calendar::class)
+            ->mountAction('editMeeting', ['meeting' => $meeting->id])
+            ->assertActionDataSet(['participants' => [$owner->id, $designer->id]]);
     }
 
     /** Köhnə qeydlərdəki sərbəst mətn iştirakçılar da oxunur (geriyə uyğunluq). */
     public function test_legacy_text_participants_are_still_readable(): void
     {
-        $meeting = $this->inTenant(fn () => Meeting::create([
+        $meeting = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->alfa->project->id, 'title' => 'Köhnə görüş',
             'starts_at' => now()->addDay(), 'participants' => ['Aygün', 'Rəşad'],
         ]));
 
-        $this->assertSame(['Aygün', 'Rəşad'], $this->inTenant(fn () => $meeting->participantNames()));
+        $this->assertSame(['Aygün', 'Rəşad'], $this->inStudio(fn () => $meeting->participantNames()));
     }
 
     /** Protokol keçidi URL olmalıdır. */
@@ -293,15 +289,14 @@ class CrmModulesFixTest extends TestCase
     {
         $this->asStaff('owner');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Protokolsuz',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
                 'recording_link' => 'protokol-faylı',
             ])
-            ->call('create')
-            ->assertHasFormErrors(['recording_link']);
+            ->assertHasActionErrors(['recording_link']);
     }
 
     // =====================================================================
@@ -314,17 +309,16 @@ class CrmModulesFixTest extends TestCase
         $this->assertTrue(AccessMatrix::requiresOwnProject($designer));
         $this->assertFalse($this->alfa->otherProject->hasMember($designer));
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->otherProject->id,
                 'title' => 'Yad layihədə görüş',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['project_id']);
+            ->assertHasActionErrors(['project_id']);
 
         $this->assertNull(
-            $this->inTenant(fn () => Meeting::where('title', 'Yad layihədə görüş')->first()),
+            $this->inStudio(fn () => Meeting::where('title', 'Yad layihədə görüş')->first()),
             'Yad layihəyə görüş yarandı.'
         );
     }
@@ -334,16 +328,15 @@ class CrmModulesFixTest extends TestCase
     {
         $this->asStaff('designer');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Öz layihəsində görüş',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
 
-        $this->assertNotNull($this->inTenant(fn () => Meeting::where('title', 'Öz layihəsində görüş')->first()));
+        $this->assertNotNull($this->inStudio(fn () => Meeting::where('title', 'Öz layihəsində görüş')->first()));
     }
 
     /** Owner (scope-suz rol) bütün layihələri görür. */
@@ -351,14 +344,13 @@ class CrmModulesFixTest extends TestCase
     {
         $this->asStaff('owner');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->otherProject->id,
                 'title' => 'Owner görüşü',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
     }
 
     // =====================================================================
@@ -369,24 +361,23 @@ class CrmModulesFixTest extends TestCase
     {
         $this->asStaff('owner');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Tərs görüş',
                 'starts_at' => now()->addDay()->setTime(15, 0)->format('Y-m-d H:i:s'),
                 'ends_at' => now()->addDay()->setTime(9, 0)->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['ends_at']);
+            ->assertHasActionErrors(['ends_at']);
 
-        $this->assertNull($this->inTenant(fn () => Meeting::where('title', 'Tərs görüş')->first()));
+        $this->assertNull($this->inStudio(fn () => Meeting::where('title', 'Tərs görüş')->first()));
     }
 
     public function test_model_rejects_end_before_start(): void
     {
         $this->expectException(\RuntimeException::class);
 
-        $this->inTenant(fn () => Meeting::create([
+        $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->alfa->project->id,
             'title' => 'Proqramla tərs görüş',
             'starts_at' => now()->addDay()->setTime(15, 0),
@@ -397,12 +388,12 @@ class CrmModulesFixTest extends TestCase
     /** Normal görüş (və bitmə vaxtı boş olan görüş) problemsiz saxlanılır. */
     public function test_valid_meeting_durations_are_accepted(): void
     {
-        $withEnd = $this->inTenant(fn () => Meeting::create([
+        $withEnd = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->alfa->project->id, 'title' => 'Normal',
             'starts_at' => now()->addDay()->setTime(10, 0),
             'ends_at' => now()->addDay()->setTime(11, 30),
         ]));
-        $withoutEnd = $this->inTenant(fn () => Meeting::create([
+        $withoutEnd = $this->inStudio(fn () => Meeting::create([
             'project_id' => $this->alfa->project->id, 'title' => 'Bitmə vaxtı yox',
             'starts_at' => now()->addDay()->setTime(12, 0),
         ]));

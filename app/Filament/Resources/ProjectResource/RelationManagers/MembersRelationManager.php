@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\ProjectResource\RelationManagers;
 
 use App\Enums\ProjectRole;
-use App\Enums\StaffRole;
 use App\Models\User;
 use Filament\Actions;
 use Filament\Forms;
@@ -31,9 +30,9 @@ class MembersRelationManager extends RelationManager
     /** Seçim siyahısındakı yazı: «Ad Soyad — rol», eyniadlı işçiləri ayırmaq üçün. */
     public static function memberOptionLabel(User $user): string
     {
-        $role = $user->role?->label();
+        $role = $user->roleName();
 
-        return $role ? $user->name.' — '.$role : $user->name;
+        return $role !== '—' ? $user->name.' — '.$role : $user->name;
     }
 
     public function table(Table $table): Table
@@ -44,10 +43,10 @@ class MembersRelationManager extends RelationManager
                     ->label('Ad, soyad')
                     ->description(fn ($record) => $record->email),
                 Tables\Columns\TextColumn::make('role')
-                    ->label('Sistem rolu')
+                    ->label('Rol')
                     ->badge()
                     ->color('gray')
-                    ->formatStateUsing(fn (StaffRole $state) => $state->label()),
+                    ->state(fn (User $record): string => $record->roleName()),
                 Tables\Columns\TextColumn::make('project_role')
                     ->label('Layihədəki rol')
                     ->badge()
@@ -64,13 +63,10 @@ class MembersRelationManager extends RelationManager
                     ->preloadRecordSelect()
                     ->recordTitle(fn (User $record): string => static::memberOptionLabel($record))
                     ->recordSelectSearchColumns(['name', 'email'])
-                    // Yalnız bu studiyanın AKTİV işçiləri. Tenant scope-u onsuz da
-                    // süzür, amma açıq şərt kontekst qurulmayan halda başqa
-                    // studiyanın işçisinin siyahıya düşməsinə yol vermir.
-                    // Artıq üzv olanları Filament özü çıxarır (allowsDuplicates = false).
+                    // Yalnız AKTİV işçilər. Artıq üzv olanları Filament özü
+                    // çıxarır (allowsDuplicates = false).
                     ->recordSelectOptionsQuery(fn (Builder $query): Builder => $query
                         ->where('users.is_active', true)
-                        ->where('users.tenant_id', $this->getOwnerRecord()->tenant_id)
                         // Birbaşa sorğu ilə artıq üzv olanı yenidən göndərmək dublikat
                         // pivot sətri yaradardı — şərt icra mərhələsində də işləyir.
                         ->whereDoesntHave('projects', fn (Builder $project): Builder => $project->whereKey($this->getOwnerRecord()->getKey()))

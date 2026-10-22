@@ -6,14 +6,13 @@ use App\Enums\ProjectStatus;
 use App\Enums\StageStatus;
 use App\Enums\TaskStatus;
 use App\Filament\Pages\Attention;
-use App\Filament\Pages\TaskPlanner;
 use App\Filament\Resources\TaskResource;
+use App\Filament\Resources\TaskResource\Pages\ListTasks;
 use App\Filament\Widgets\MyTasksWidget;
 use App\Models\Stage;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -47,13 +46,11 @@ class TaskVisibilityFixTest extends TestCase
 
         $this->w = StudioWorld::make('alpha');
 
-        app(TenantContext::class)->set($this->w->tenant->id);
         Filament::setTenant(null, true);
     }
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -246,7 +243,7 @@ class TaskVisibilityFixTest extends TestCase
 
         $this->asUser('project_manager');
 
-        $titles = collect((new TaskPlanner)->getGroupedTasks())
+        $titles = collect((new ListTasks)->getGroupedTasks())
             ->flatMap(fn ($tasks) => $tasks->pluck('title'))
             ->all();
 
@@ -260,7 +257,7 @@ class TaskVisibilityFixTest extends TestCase
 
         $this->asUser('designer');
 
-        $titles = collect((new TaskPlanner)->getGroupedTasks())
+        $titles = collect((new ListTasks)->getGroupedTasks())
             ->flatMap(fn ($tasks) => $tasks->pluck('title'))
             ->all();
 
@@ -367,7 +364,7 @@ class TaskVisibilityFixTest extends TestCase
 
         $this->assertSame(0, $this->attentionBlocks()['tasks']['count'], 'Silinmiş layihənin tapşırığı yanlış pozitivdir.');
 
-        $titles = collect((new TaskPlanner)->getGroupedTasks())
+        $titles = collect((new ListTasks)->getGroupedTasks())
             ->flatMap(fn ($tasks) => $tasks->pluck('title'))
             ->all();
         $this->assertNotContains('OLU-LAYIHE-ISI', $titles);
@@ -382,7 +379,7 @@ class TaskVisibilityFixTest extends TestCase
 
         $this->assertSame(1, $this->attentionBlocks()['tasks']['count']);
 
-        $titles = collect((new TaskPlanner)->getGroupedTasks())
+        $titles = collect((new ListTasks)->getGroupedTasks())
             ->flatMap(fn ($tasks) => $tasks->pluck('title'))
             ->all();
         $this->assertContains('DIRI-LAYIHE-ISI', $titles);

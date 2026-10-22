@@ -103,13 +103,13 @@ Route::prefix('portal')->name('portal.')->group(function () {
 
         Route::get('/projects/{project}/approvals', [ApprovalController::class, 'index'])->name('approvals');
 
-        // Komplektasiya siyahısı — səhifə, CSV ixracı və avtorizasiyalı foto.
+        // Komplektasiya — fayl əsaslı (2026-10-22): müştəriyə göndərilmiş Excel/PDF
+        // faylları. Qərar `approvals.decide` ilə verilir. Köhnə CSV ixracı
+        // (pozisiya cədvəli gizlənib) səhifəyə yönləndirir.
         Route::get('/projects/{project}/procurement', [ProcurementController::class, 'index'])->middleware('throttle:portal-read')->name('procurement');
         Route::get('/projects/{project}/procurement/export', [ProcurementController::class, 'export'])->middleware('throttle:portal-read')->name('procurement.export');
-        Route::get('/projects/{project}/procurement/{item}/photo', [ProcurementController::class, 'photo'])->whereNumber('item')->middleware('throttle:portal-read')->name('procurement.photo');
-        // Pozisiyanın şəkilləri və texniki sənədləri (eyni fayl, təkrar yükləmə yox).
-        Route::get('/projects/{project}/procurement/{item}/attachments/{index}', [ProcurementController::class, 'attachment'])
-            ->whereNumber(['item', 'index'])->middleware('throttle:portal-read')->name('procurement.attachment');
+        Route::get('/projects/{project}/procurement/{file}/versions/{version}/files/{index}', [ProcurementController::class, 'download'])
+            ->whereNumber(['file', 'version', 'index'])->middleware('throttle:portal-read')->name('procurement.download');
 
         // Polling endpoints — generous read limit.
         Route::middleware('throttle:portal-read')->group(function () {

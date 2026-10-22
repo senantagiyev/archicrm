@@ -16,7 +16,6 @@ use App\Models\User;
 use App\Notifications\ApprovalRequested;
 use App\Services\Approvals\ApprovalService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -57,7 +56,6 @@ class ApprovalCreateTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -97,7 +95,7 @@ class ApprovalCreateTest extends TestCase
             ])
             ->assertHasNoActionErrors();
 
-        $approval = $this->inTenant(fn () => Approval::with('approvable')->latest('id')->first());
+        $approval = $this->inStudio(fn () => Approval::with('approvable')->latest('id')->first());
 
         $this->assertNotNull($approval);
         $this->assertSame(ApprovalStatus::Pending, $approval->status);
@@ -114,7 +112,6 @@ class ApprovalCreateTest extends TestCase
         $this->assertNotNull($material->published_version_id, 'Müştəri təsdiqlədiyi faylı görməlidir.');
         $this->assertSame($material->published_version_id, $approval->deliverable_version_id);
         $this->assertSame('Material: Qonaq otağının planı', $approval->subjectLabel());
-        $this->assertSame($this->studio->tenant->id, $approval->tenant_id);
 
         Notification::assertSentTo($this->studio->portalUser, ApprovalRequested::class);
 
@@ -165,7 +162,7 @@ class ApprovalCreateTest extends TestCase
             ])
             ->assertHasNoTableActionErrors();
 
-        $approval = $this->inTenant(fn () => Approval::where('approvable_type', 'document')->where('approvable_id', $document->id)->first());
+        $approval = $this->inStudio(fn () => Approval::where('approvable_type', 'document')->where('approvable_id', $document->id)->first());
 
         $this->assertNotNull($approval);
         $this->assertTrue($document->fresh()->visible_to_client);
@@ -183,7 +180,7 @@ class ApprovalCreateTest extends TestCase
         $this->relationManager()->callTableAction('createApproval', data: $data)->assertHasNoTableActionErrors();
         $this->relationManager()->callTableAction('createApproval', data: $data)->assertHasNoTableActionErrors();
 
-        $rows = $this->inTenant(fn () => Approval::where('approvable_type', 'stage')->orderBy('version')->get());
+        $rows = $this->inStudio(fn () => Approval::where('approvable_type', 'stage')->orderBy('version')->get());
 
         $this->assertCount(2, $rows);
         $this->assertSame(ApprovalStatus::Draft, $rows[0]->status, 'Köhnə sorğu əvəzlənməlidir.');
@@ -199,7 +196,7 @@ class ApprovalCreateTest extends TestCase
         $this->assertFalse($designer->can('createFor', [Approval::class, $this->studio->otherProject]));
         $this->assertTrue($designer->can('createFor', [Approval::class, $this->studio->project]));
 
-        $before = $this->inTenant(fn () => Approval::count());
+        $before = $this->inStudio(fn () => Approval::count());
 
         // Başqa studiyanın sənədinin id-si öz layihəsinin adı ilə göndərilir.
         $this->relationManager()
@@ -208,7 +205,7 @@ class ApprovalCreateTest extends TestCase
                 'subject_id' => $this->foreign->clientDocument->id,
             ]);
 
-        $this->assertSame($before, $this->inTenant(fn () => Approval::count()), 'Yad studiyanın sənədi razılaşdırmaya düşdü.');
+        $this->assertSame($before, $this->inStudio(fn () => Approval::count()), 'Yad studiyanın sənədi razılaşdırmaya düşdü.');
         $this->assertFalse(
             Approval::withoutGlobalScopes()->where('approvable_type', 'document')->where('approvable_id', $this->foreign->clientDocument->id)->exists(),
         );
@@ -247,9 +244,9 @@ class ApprovalCreateTest extends TestCase
         ]);
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function asStaff(string $role): User
@@ -264,7 +261,6 @@ class ApprovalCreateTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

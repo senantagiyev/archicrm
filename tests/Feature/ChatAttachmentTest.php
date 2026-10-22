@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\ChatMessage;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -32,7 +31,7 @@ class ChatAttachmentTest extends TestCase
 
         $this->studio = StudioWorld::make('chatfile');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             // Eyni studiyanın BAŞQA müştərisinin lenti — kirayəçi filtri bunu tutmur.
             $this->foreignMessage = ChatMessage::create([
                 'project_id' => $this->studio->otherProject->id,
@@ -145,7 +144,7 @@ class ChatAttachmentTest extends TestCase
 
     public function test_the_search_returns_only_the_matching_messages(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             ChatMessage::create([
                 'project_id' => $this->studio->project->id,
                 'author_type' => 'client_user',
@@ -172,7 +171,7 @@ class ChatAttachmentTest extends TestCase
     /** Yad lentin mesajı axtarışa düşməməlidir — sorğu layihə ilə bağlıdır. */
     public function test_the_search_never_reaches_another_projects_messages(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             ChatMessage::create([
                 'project_id' => $this->studio->otherProject->id,
                 'author_type' => 'user',

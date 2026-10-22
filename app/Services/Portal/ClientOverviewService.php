@@ -14,6 +14,7 @@ use App\Models\ClientUser;
 use App\Models\Deliverable;
 use App\Models\DeliverableVersion;
 use App\Models\Document;
+use App\Models\ProcurementFile;
 use App\Models\ProcurementItem;
 use App\Models\Project;
 use App\Models\Stage;
@@ -182,6 +183,11 @@ class ClientOverviewService
             return route('portal.files', $project).'#material-'.$approval->approvable->id;
         }
 
+        // Komplektasiya faylı: qərar və fayl «Komplektasiya» bölməsindəki kartdadır.
+        if ($approval->approvable instanceof ProcurementFile) {
+            return route('portal.procurement', $project).'#procurement-file-'.$approval->approvable->id;
+        }
+
         return route('portal.approvals', $project).'#approval-'.$approval->id;
     }
 
@@ -193,6 +199,7 @@ class ClientOverviewService
         return match (true) {
             $subject instanceof Deliverable => $subject->title.($approval->deliverableVersion ? ' (v'.$approval->deliverableVersion->version_number.')' : ''),
             $subject instanceof ProcurementItem => $subject->name,
+            $subject instanceof ProcurementFile => $subject->title,
             $subject instanceof BudgetLine => (string) $subject->work_type,
             $subject instanceof Stage => $subject->name,
             $subject instanceof Document => $subject->title,
@@ -266,7 +273,8 @@ class ClientOverviewService
     {
         return match (true) {
             $approval->approvable instanceof Deliverable => t('portal.overview_kind_material'),
-            $approval->approvable instanceof ProcurementItem => t('portal.nav_procurement'),
+            $approval->approvable instanceof ProcurementItem,
+            $approval->approvable instanceof ProcurementFile => t('portal.nav_procurement'),
             $approval->approvable instanceof BudgetLine => t('portal.nav_estimate'),
             $approval->approvable instanceof Stage => t('portal.overview_kind_stage'),
             $approval->approvable instanceof ChangeRequest => t('portal.overview_kind_change'),

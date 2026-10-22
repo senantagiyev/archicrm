@@ -31,6 +31,10 @@ class CustomRoleTest extends TestCase
 
     public function test_fallback_matrix_without_seeded_roles(): void
     {
+        // 2026_10_22_400000 əsas rolların sətirlərini yaradır — const
+        // ehtiyatını yoxlamaq üçün cədvəl boşaldılır.
+        Role::query()->toBase()->delete();
+
         $designer = $this->user('designer');
         $this->assertTrue(AccessMatrix::allows($designer, Domain::Brief, AccessLevel::Full));
         $this->assertFalse(AccessMatrix::allows($designer, Domain::Payments, AccessLevel::View));

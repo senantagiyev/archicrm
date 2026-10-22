@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Enums\ExpenseCategory;
 use App\Enums\ExpenseStatus;
-use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\HasOptimisticLock;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,12 +12,21 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 
+/**
+ * Ofis xərci (2026-10-22, sahibkarın 13-cü bəndi): xərc LAYİHƏYƏ BAĞLI DEYİL —
+ * icarə, kommunal, proqram təminatı və s. Mühasibatlıq domenidir (Domain::Payments),
+ * «yalnız öz layihələri» qaydası ona tətbiq olunmur.
+ *
+ * `expenses.project_id` sütunu QƏSDƏN SAXLANILIB (nullable, silinmir və NULL-a
+ * yazılmır — məlumat itkisi olmasın), amma kod onu artıq oxumur və yazmır:
+ * fillable-da yoxdur, formada/cədvəldə/policy-də istifadə olunmur.
+ */
 class Expense extends Model
 {
-    use BelongsToTenant, HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
+    use HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
 
     protected $fillable = [
-        'project_id', 'category', 'vendor', 'amount', 'currency',
+        'category', 'vendor', 'amount', 'currency',
         'date', 'description', 'status', 'created_by_user_id', 'approved_by_user_id',
     ];
 
@@ -55,14 +63,9 @@ class Expense extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['category', 'vendor', 'amount', 'status', 'project_id', 'approved_by_user_id'])
+            ->logOnly(['category', 'vendor', 'amount', 'date', 'status', 'approved_by_user_id'])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs();
-    }
-
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(Project::class);
     }
 
     public function creator(): BelongsTo

@@ -4,6 +4,7 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\BriefQuestionResource\Pages;
 use App\Models\BriefQuestion;
+use App\Models\BriefTemplate;
 use App\Rules\SafeUpload;
 use Filament\Actions\EditAction;
 use Filament\Forms;
@@ -58,11 +59,11 @@ class BriefQuestionResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            // FƏRDİ briflərin sualları burada yoxdur: onların şəkilləri öz
-            // konstruktorunda (Briflər → Suallar) qurulur, burada göstərmək isə
-            // bir studiyanın sual mətnlərini o birinə açardı. Şablonsuz (köhnə)
-            // bölmələr sistem sayılır — `whereDoesntHave` məhz ona görədir.
-            ->whereDoesntHave('section.template', fn (Builder $template) => $template->whereNotNull('tenant_id'))
+            // Yalnız SİSTEM (bank) şablonlarının sualları: fərdi briflərin
+            // şəkilləri öz konstruktorunda (Briflər → Suallar) qurulur.
+            // Şablonsuz (köhnə) bölmələr sistem sayılır — `whereDoesntHave`
+            // məhz ona görədir.
+            ->whereDoesntHave('section.template', fn (Builder $template) => $template->whereNotIn('key', BriefTemplate::BANK_KEYS))
             ->where(fn (Builder $query) => $query
                 ->whereIn('type', ['image_select', 'image_multiselect', 'image_rating', 'std_or_custom'])
                 ->orWhere('supports_inspiration', true));
@@ -135,7 +136,7 @@ class BriefQuestionResource extends Resource
                                 ->directory('brief/inspiration')
                                 ->visibility('public')
                                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                                ->maxSize(2048)
+                                ->maxSize(SafeUpload::MAX_KILOBYTES)
                                 ->maxFiles(6)
                                 ->rules([SafeUpload::image()])
                                 // Hidratlaşmada Filament defolt olaraq hər yolu diskdə
@@ -179,7 +180,7 @@ class BriefQuestionResource extends Resource
                                 ->directory('brief/options')
                                 ->visibility('public')
                                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                                ->maxSize(2048)
+                                ->maxSize(SafeUpload::MAX_KILOBYTES)
                                 ->rules([SafeUpload::image()])
                                 // Səbəb yuxarıdakı ilə eynidir: mövcud istinad disk
                                 // yoxlaması uğursuz olduğu üçün silinməməlidir.
@@ -196,7 +197,7 @@ class BriefQuestionResource extends Resource
                                 ->directory('brief/inspiration')
                                 ->visibility('public')
                                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                                ->maxSize(2048)
+                                ->maxSize(SafeUpload::MAX_KILOBYTES)
                                 ->maxFiles(6)
                                 ->rules([SafeUpload::image()])
                                 ->fetchFileInformation(false)

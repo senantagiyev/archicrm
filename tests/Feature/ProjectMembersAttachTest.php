@@ -11,7 +11,6 @@ use App\Filament\Resources\ProjectResource\RelationManagers\MembersRelationManag
 use App\Filament\Resources\ProjectResource\RelationManagers\StagesRelationManager;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -34,8 +33,6 @@ class ProjectMembersAttachTest extends TestCase
 
     private StudioWorld $studio;
 
-    private StudioWorld $foreign;
-
     private User $newDesigner;
 
     private User $inactive;
@@ -45,9 +42,8 @@ class ProjectMembersAttachTest extends TestCase
         parent::setUp();
 
         $this->studio = StudioWorld::make('membersattach');
-        $this->foreign = StudioWorld::make('membersforeign');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->newDesigner = User::create([
                 'name' => 'Leyla Yeni', 'email' => 'leyla@membersattach.test', 'password' => 'secret123',
                 'role' => 'designer', 'is_active' => true,
@@ -61,7 +57,6 @@ class ProjectMembersAttachTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -79,13 +74,10 @@ class ProjectMembersAttachTest extends TestCase
         $this->assertSame($visualizer->name.' — '.StaffRole::Visualizer->label(), $options[$visualizer->id] ?? null);
         $this->assertSame('Leyla Yeni — '.StaffRole::Designer->label(), $options[$this->newDesigner->id] ?? null);
 
-        // Artıq üzv olanlar, deaktiv işçi və başqa studiyanın işçisi siyahıda yoxdur.
+        // Artıq üzv olanlar və deaktiv işçi siyahıda yoxdur.
         $this->assertArrayNotHasKey($this->studio->user('designer')->id, $options);
         $this->assertArrayNotHasKey($this->studio->user('procurement')->id, $options);
         $this->assertArrayNotHasKey($this->inactive->id, $options);
-        foreach ($this->foreign->staff as $foreignUser) {
-            $this->assertArrayNotHasKey($foreignUser->id, $options, 'Başqa studiyanın işçisi siyahıya düşdü.');
-        }
     }
 
     public function test_several_employees_are_attached_at_once_and_appear_in_the_team_table(): void
@@ -134,21 +126,19 @@ class ProjectMembersAttachTest extends TestCase
         $this->get(ProjectResource::getUrl('edit', ['record' => $this->studio->project]))->assertOk();
     }
 
-    public function test_a_crafted_request_cannot_attach_a_foreign_inactive_or_existing_member(): void
+    public function test_a_crafted_request_cannot_attach_an_inactive_or_existing_member(): void
     {
         $this->asStaff('owner');
-        $foreignUser = $this->foreign->user('designer');
 
         $this->relationManager()
             ->mountTableAction('attach')
             ->setTableActionData([
-                'recordId' => [$foreignUser->id, $this->inactive->id, $this->studio->user('designer')->id],
+                'recordId' => [$this->inactive->id, $this->studio->user('designer')->id],
                 'project_role' => 'designer',
             ])
             ->callMountedTableAction();
 
         $members = $this->studio->project->members()->withoutGlobalScopes()->get();
-        $this->assertFalse($members->contains('id', $foreignUser->id), 'Başqa studiyanın işçisi layihəyə bağlandı.');
         $this->assertFalse($members->contains('id', $this->inactive->id), 'Deaktiv işçi layihəyə bağlandı.');
         $this->assertSame(1, $members->where('id', $this->studio->user('designer')->id)->count(), 'Mövcud üzv təkrar bağlandı.');
     }
@@ -214,7 +204,6 @@ class ProjectMembersAttachTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

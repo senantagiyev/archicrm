@@ -12,7 +12,6 @@ use App\Support\AccessMatrix;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
 
 class AutomationRuleResource extends Resource
 {
@@ -42,12 +41,6 @@ class AutomationRuleResource extends Resource
             && AccessMatrix::allows($user, Domain::OwnerDashboard, AccessLevel::Full);
     }
 
-    /** Platform-wide defaults plus this studio's own overrides — nothing else. */
-    public static function getEloquentQuery(): Builder
-    {
-        return parent::getEloquentQuery()->forTenant(auth()->user()?->tenant_id);
-    }
-
     public static function table(Table $table): Table
     {
         return $table
@@ -72,30 +65,8 @@ class AutomationRuleResource extends Resource
                     ->color(fn (AutomationPriority $state) => $state->color()),
                 Tables\Columns\ToggleColumn::make('enabled')
                     ->label('Aktiv')
-                    // Copy-on-write: toggling a platform-wide rule creates this
-                    // studio's own override instead of flipping the shared row
-                    // for every studio on the installation.
                     ->updateStateUsing(function (AutomationRule $record, bool $state): void {
-                        $tenantId = auth()->user()?->tenant_id;
-
-                        if ($record->tenant_id === null && $tenantId !== null) {
-                            // `forceFill` — `$fillable`-dan asılı olmayaraq
-                            // studiya sahibliyi mütləq yazılsın. Bu sətir
-                            // sükutla atılanda override yerinə İKİNCİ platforma
-                            // sətri yaranırdı və bir studiyanın açarı bütün
-                            // platformanın bildirişlərini söndürürdü.
-                            $override = AutomationRule::query()
-                                ->where('tenant_id', $tenantId)
-                                ->where('code', $record->code)
-                                ->first() ?? new AutomationRule;
-
-                            $override->forceFill(
-                                $record->only(['name', 'trigger', 'priority', 'conditions', 'actions'])
-                                + ['tenant_id' => $tenantId, 'code' => $record->code, 'enabled' => $state]
-                            )->save();
-                        } else {
-                            $record->update(['enabled' => $state]);
-                        }
+                        $record->update(['enabled' => $state]);
 
                         app(AutomationEngine::class)->flush();
                     }),

@@ -3,15 +3,12 @@
 namespace App\Models;
 
 use App\Enums\BriefStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Brief extends Model
 {
-    use BelongsToTenant;
-
     protected $fillable = [
         'project_id', 'brief_template_id', 'status', 'progress', 'presented_at',
         'completed_at', 'submitted_at', 'approved_at', 'current_version',

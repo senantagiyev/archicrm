@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\LeadStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,7 +12,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Lead extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity, SoftDeletes;
+    use HasFactory, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'first_name', 'last_name', 'company', 'phone', 'email', 'whatsapp', 'telegram',

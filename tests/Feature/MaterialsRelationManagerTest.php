@@ -18,7 +18,6 @@ use App\Services\Approvals\ApprovalService;
 use App\Services\Design\MaterialService;
 use App\Services\Stages\StageTemplateService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -51,7 +50,6 @@ class MaterialsRelationManagerTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -76,7 +74,7 @@ class MaterialsRelationManagerTest extends TestCase
             'visibility' => MaterialService::VISIBILITY_INTERNAL,
         ])->assertHasNoTableActionErrors();
 
-        $material = $this->inTenant(fn () => Deliverable::where('title', 'Mənzilin plan həlli')->firstOrFail());
+        $material = $this->inStudio(fn () => Deliverable::where('title', 'Mənzilin plan həlli')->firstOrFail());
 
         $this->assertSame($stage->id, $material->stage_id, 'Mərhələdən yüklənən material həmin mərhələyə bağlanmalıdır.');
         $this->assertFalse($material->isPublished(), 'Daxili yüklənən material müştəriyə dərc olunmamalıdır.');
@@ -91,7 +89,7 @@ class MaterialsRelationManagerTest extends TestCase
     public function test_a_general_material_may_have_no_stage_and_the_category_default_stage_is_offered(): void
     {
         $this->asStaff('designer');
-        $planning = $this->inTenant(fn () => $this->studio->project->stages()->create([
+        $planning = $this->inStudio(fn () => $this->studio->project->stages()->create([
             'name' => 'Planlaşdırma', 'position' => 2, 'weight' => 1, 'status' => 'not_started',
             'default_categories' => ['layout'],
         ]));
@@ -107,7 +105,7 @@ class MaterialsRelationManagerTest extends TestCase
                 'visibility' => MaterialService::VISIBILITY_INTERNAL,
             ])->assertHasNoTableActionErrors();
 
-        $this->assertNull($this->inTenant(fn () => Deliverable::where('title', 'Ümumi qeyd')->value('stage_id')));
+        $this->assertNull($this->inStudio(fn () => Deliverable::where('title', 'Ümumi qeyd')->value('stage_id')));
     }
 
     public function test_a_new_version_keeps_history_and_does_not_inherit_the_approval(): void
@@ -115,14 +113,14 @@ class MaterialsRelationManagerTest extends TestCase
         $pm = $this->asStaff('project_manager');
         $material = $this->material('Plan həlli', stage: $this->studio->stage);
 
-        $approval = $this->inTenant(function () use ($material, $pm) {
+        $approval = $this->inStudio(function () use ($material, $pm) {
             $approval = app(MaterialService::class)->sendForApproval($material, $material->currentVersion, $pm);
             app(ApprovalService::class)->decide($approval, true, null, $this->studio->portalUser);
 
             return $approval;
         });
 
-        $this->assertSame(MaterialApprovalState::Approved, $this->inTenant(fn () => $material->fresh()->approvalState()));
+        $this->assertSame(MaterialApprovalState::Approved, $this->inStudio(fn () => $material->fresh()->approvalState()));
 
         Livewire::test(MaterialsRelationManager::class, $this->rmParams())
             ->callTableAction('newVersion', $material, data: [
@@ -130,10 +128,10 @@ class MaterialsRelationManagerTest extends TestCase
                 'change_summary' => 'Mətbəx köçürüldü',
             ])->assertHasNoTableActionErrors();
 
-        $material = $this->inTenant(fn () => $material->fresh(['versions', 'currentVersion']));
+        $material = $this->inStudio(fn () => $material->fresh(['versions', 'currentVersion']));
 
         $this->assertCount(2, $material->versions, 'Yeni versiya ayrıca kart yox, həmin karta əlavə olunmalıdır.');
-        $this->assertSame(1, $this->inTenant(fn () => Deliverable::where('title', 'Plan həlli')->count()));
+        $this->assertSame(1, $this->inStudio(fn () => Deliverable::where('title', 'Plan həlli')->count()));
         $this->assertSame(2, $material->currentVersion->version_number);
         $this->assertSame(MaterialApprovalState::NotSent, $material->approvalState(), 'Yeni versiya köhnənin təsdiqini miras almamalıdır.');
 
@@ -147,10 +145,10 @@ class MaterialsRelationManagerTest extends TestCase
             ->callTableAction('sendForApproval', $material, data: ['version_id' => $material->current_version_id])
             ->assertHasNoTableActionErrors();
 
-        $material = $this->inTenant(fn () => $material->fresh());
+        $material = $this->inStudio(fn () => $material->fresh());
         $this->assertSame(MaterialApprovalState::InApproval, $material->approvalState());
         $this->assertSame($material->current_version_id, $material->published_version_id, 'Razılaşdırılan versiya müştəriyə dərc olunmalıdır.');
-        $this->assertCount(2, $this->inTenant(fn () => $material->approvalHistory()));
+        $this->assertCount(2, $this->inStudio(fn () => $material->approvalHistory()));
     }
 
     public function test_sending_for_approval_applies_the_projects_client_response_days(): void
@@ -159,7 +157,7 @@ class MaterialsRelationManagerTest extends TestCase
         $this->studio->project->update(['client_response_days' => 4]);
         $material = $this->material('Vizual');
 
-        $approval = $this->inTenant(fn () => app(MaterialService::class)->sendForApproval($material->fresh(), $material->currentVersion, $pm));
+        $approval = $this->inStudio(fn () => app(MaterialService::class)->sendForApproval($material->fresh(), $material->currentVersion, $pm));
 
         $this->assertSame(now()->addDays(4)->toDateString(), $approval->respond_by->toDateString());
     }
@@ -170,12 +168,12 @@ class MaterialsRelationManagerTest extends TestCase
         $stage = $this->studio->stage;
         $material = $this->material('Konsepsiya', stage: $stage);
 
-        $this->inTenant(function () use ($material, $pm) {
+        $this->inStudio(function () use ($material, $pm) {
             $approval = app(MaterialService::class)->sendForApproval($material, $material->currentVersion, $pm);
             app(ApprovalService::class)->decide($approval, true, null, $this->studio->portalUser);
         });
 
-        $stage = $this->inTenant(fn () => $stage->fresh());
+        $stage = $this->inStudio(fn () => $stage->fresh());
         $this->assertSame(StageStatus::InProgress, $stage->status, 'Ayrı materialın təsdiqi mərhələni tamamlamamalıdır.');
         $this->assertNull($stage->date_fact_end);
     }
@@ -185,7 +183,7 @@ class MaterialsRelationManagerTest extends TestCase
         $pm = $this->asStaff('project_manager');
         $material = $this->material('Təsdiqlənmiş');
 
-        $this->inTenant(function () use ($material, $pm) {
+        $this->inStudio(function () use ($material, $pm) {
             $approval = app(MaterialService::class)->sendForApproval($material, $material->currentVersion, $pm);
             app(ApprovalService::class)->decide($approval, true, null, $this->studio->portalUser);
         });
@@ -228,7 +226,7 @@ class MaterialsRelationManagerTest extends TestCase
     public function test_a_foreign_stage_in_the_url_is_ignored(): void
     {
         $this->asStaff('owner');
-        $foreignStage = $this->inTenant(fn () => $this->studio->otherProject->stages()->create([
+        $foreignStage = $this->inStudio(fn () => $this->studio->otherProject->stages()->create([
             'name' => 'Yad', 'position' => 1, 'weight' => 1, 'status' => 'not_started',
         ]));
 
@@ -247,12 +245,12 @@ class MaterialsRelationManagerTest extends TestCase
             ->callTableAction('publish', $material, data: ['version_id' => $material->current_version_id])
             ->assertHasNoTableActionErrors();
 
-        $material = $this->inTenant(fn () => $material->fresh());
+        $material = $this->inStudio(fn () => $material->fresh());
         $this->assertTrue($material->isPublished());
         $this->assertSame(MaterialApprovalState::NotSent, $material->approvalState(), 'Dərc etmək təsdiq demək deyil.');
-        $this->assertSame(0, $this->inTenant(fn () => $material->approvals()->count()));
-        $this->assertTrue($this->inTenant(fn () => $material->currentVersion->comments()->first()->is_internal));
-        $this->assertSame($designer->id, $this->inTenant(fn () => $material->currentVersion->comments()->first()->author_id));
+        $this->assertSame(0, $this->inStudio(fn () => $material->approvals()->count()));
+        $this->assertTrue($this->inStudio(fn () => $material->currentVersion->comments()->first()->is_internal));
+        $this->assertSame($designer->id, $this->inStudio(fn () => $material->currentVersion->comments()->first()->author_id));
     }
 
     public function test_the_card_shows_versions_comments_and_approval_history(): void
@@ -260,7 +258,7 @@ class MaterialsRelationManagerTest extends TestCase
         $pm = $this->asStaff('project_manager');
         $material = $this->material('Kart yoxlaması');
 
-        $this->inTenant(function () use ($material, $pm) {
+        $this->inStudio(function () use ($material, $pm) {
             $service = app(MaterialService::class);
             $service->addComment($material->currentVersion, $pm, 'Komanda üçün qeyd', true);
             $approval = $service->sendForApproval($material, $material->currentVersion, $pm);
@@ -287,11 +285,11 @@ class MaterialsRelationManagerTest extends TestCase
         $template = StageTemplate::create(['name' => ['az' => 'Test'], 'key' => 'mat_test', 'position' => 9, 'active' => true]);
         $template->items()->create(['name' => ['az' => 'Çertyojlar'], 'position' => 0, 'default_duration_days' => 5, 'default_categories' => ['drawing']]);
 
-        $this->inTenant(fn () => app(StageTemplateService::class)->apply($this->studio->project, $template));
+        $this->inStudio(fn () => app(StageTemplateService::class)->apply($this->studio->project, $template));
 
-        $stage = $this->inTenant(fn () => $this->studio->project->stages()->where('name', 'Çertyojlar')->firstOrFail());
+        $stage = $this->inStudio(fn () => $this->studio->project->stages()->where('name', 'Çertyojlar')->firstOrFail());
         $this->assertSame(['drawing'], $stage->default_categories);
-        $this->assertSame($stage->id, $this->inTenant(fn () => app(MaterialService::class)->defaultStageFor($this->studio->project, 'drawing')?->id));
+        $this->assertSame($stage->id, $this->inStudio(fn () => app(MaterialService::class)->defaultStageFor($this->studio->project, 'drawing')?->id));
     }
 
     public function test_roles_without_files_permission_are_denied_server_side(): void
@@ -301,8 +299,7 @@ class MaterialsRelationManagerTest extends TestCase
         Storage::disk('public')->put($version->file_path, 'plan');
 
         // Fayl domeni «Yoxdur» olan xüsusi rol.
-        $role = $this->inTenant(fn () => Role::create([
-            'tenant_id' => $this->studio->tenant->id,
+        $role = $this->inStudio(fn () => Role::create([
             'key' => 'no_files',
             'name' => 'Fayl hüququ yoxdur',
             'levels' => collect(Domain::cases())->mapWithKeys(fn (Domain $d) => [$d->value => 2])->put(Domain::FilesDocuments->value, 0)->all(),
@@ -326,7 +323,7 @@ class MaterialsRelationManagerTest extends TestCase
         $this->get(route('materials.download', ['version' => $version, 'index' => 0]))->assertOk();
 
         // Silinmiş materialın faylı heç kimə verilmir.
-        $this->inTenant(fn () => $material->delete());
+        $this->inStudio(fn () => $material->delete());
         $this->asStaff('owner');
         $this->get(route('materials.download', ['version' => $version, 'index' => 0]))->assertNotFound();
     }
@@ -335,7 +332,7 @@ class MaterialsRelationManagerTest extends TestCase
 
     private function material(string $title, ?Stage $stage = null): Deliverable
     {
-        return $this->inTenant(function () use ($title, $stage) {
+        return $this->inStudio(function () use ($title, $stage) {
             $path = 'materials/'.str($title)->slug().'.pdf';
             Storage::disk('public')->put($path, '%PDF-1.4');
 
@@ -355,9 +352,9 @@ class MaterialsRelationManagerTest extends TestCase
         return ['ownerRecord' => $this->studio->project, 'pageClass' => EditProject::class];
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function asStaff(string $role): User
@@ -372,7 +369,6 @@ class MaterialsRelationManagerTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

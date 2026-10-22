@@ -6,7 +6,6 @@ use App\Enums\ApprovalStatus;
 use App\Enums\DocumentType;
 use App\Models\Approval;
 use App\Models\Document;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -15,7 +14,7 @@ use Tests\TestCase;
  * The global left-nav pages (approvals / documents / profile) list records
  * across ALL of the customer's projects. That is exactly where a scoping bug
  * leaks another client's money, so every listing is tested against a sibling
- * client inside the SAME studio — the case a tenant scope alone would miss.
+ * client inside the same studio.
  */
 class PortalHubTest extends TestCase
 {
@@ -34,7 +33,7 @@ class PortalHubTest extends TestCase
         $this->studio = StudioWorld::make('hub');
 
         // Same studio, different client: `otherProject` belongs to secondClient.
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $foreignLine = $this->studio->otherProject->budgetLines()->create([
                 'work_type' => 'Yad divar', 'unit' => 'm2', 'qty' => 5,
                 'work_price' => 100, 'material_price' => 0, 'position' => 1,

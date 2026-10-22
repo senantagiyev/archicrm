@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Köhnə «Fayllar» və (maliyyə olmayan) «Sənədlər» sətirləri → material kartları
@@ -188,8 +189,11 @@ return new class extends Migration
 
     private function createMaterial(object $source, string $type, string $title, bool $published, string $summary): int
     {
-        $deliverableId = (int) DB::table('deliverables')->insertGetId([
-            'tenant_id' => $source->tenant_id ?? null,
+        // `tenant_id` yalnız sütun hələ varsa köçürülür — studiyalar
+        // 2026_10_22_500000 ilə silinib, köçürmə isə sonradan da işlədilə bilər.
+        $tenant = Schema::hasColumn('deliverables', 'tenant_id') ? ['tenant_id' => $source->tenant_id ?? null] : [];
+
+        $deliverableId = (int) DB::table('deliverables')->insertGetId($tenant + [
             'project_id' => $source->project_id,
             'stage_id' => null,
             'type' => $type,
@@ -202,8 +206,7 @@ return new class extends Migration
 
         $extension = pathinfo((string) $source->file_path, PATHINFO_EXTENSION);
 
-        $versionId = (int) DB::table('deliverable_versions')->insertGetId([
-            'tenant_id' => $source->tenant_id ?? null,
+        $versionId = (int) DB::table('deliverable_versions')->insertGetId($tenant + [
             'deliverable_id' => $deliverableId,
             'version_number' => 1,
             'file_path' => $source->file_path,

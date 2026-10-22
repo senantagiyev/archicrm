@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\InvoiceStatus;
-use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\HasOptimisticLock;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +13,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Invoice extends Model
 {
-    use BelongsToTenant, HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
+    use HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'project_id', 'client_id', 'number', 'issue_date', 'due_date',
@@ -161,18 +160,26 @@ class Invoice extends Model
         return $this->belongsTo(Client::class)->withTrashed();
     }
 
-    /** Overdue when the due date has passed and it is not fully paid. */
+    /**
+     * Ödəniş tarixi KEÇİB (dünən və ya daha əvvəl) və tam ödənilməyib.
+     *
+     * Sərhəd `Payment::effectiveStatus()` və `FinanceSummary::overdueQuery()` ilə
+     * eynidir: ödəniş GÜNÜ hələ gecikmə deyil. Əvvəl `due_date->isPast()` idi —
+     * tarix 00:00 olduğu üçün bu gün ödənilməli faktura səhər saatlarından
+     * «Vaxtı keçib» görünürdü, eyni günün ödənişi isə «Gözlənilir». Qaralama
+     * hələ kəsilməyib (müştəriyə getməyib), ona görə gecikə bilməz.
+     */
     public function isOverdue(): bool
     {
         if ($this->due_date === null) {
             return false;
         }
 
-        if (in_array($this->status, [InvoiceStatus::Paid, InvoiceStatus::Cancelled], true)) {
+        if (in_array($this->status, [InvoiceStatus::Draft, InvoiceStatus::Paid, InvoiceStatus::Cancelled], true)) {
             return false;
         }
 
-        return $this->due_date->isPast()
+        return $this->due_date->copy()->startOfDay()->lt(today())
             && (float) $this->paid_amount < (float) $this->total;
     }
 }

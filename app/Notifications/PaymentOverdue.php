@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Filament\Resources\ProjectResource;
 use App\Models\Payment;
+use App\Support\Money;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -25,7 +26,7 @@ class PaymentOverdue extends Notification implements ShouldQueue
         return (new MailMessage)
             ->subject('Ödəniş gecikir — '.$this->payment->project?->name)
             ->line("\"{$this->payment->title}\" ödənişinin plan tarixi keçib.")
-            ->line('Məbləğ: '.number_format((float) $this->payment->amount, 2).' ₼')
+            ->line('Məbləğ: '.Money::format($this->payment->amount))
             ->action('Layihəyə bax', ProjectResource::getUrl('edit', ['record' => $this->payment->project_id]));
     }
 
@@ -33,7 +34,7 @@ class PaymentOverdue extends Notification implements ShouldQueue
     {
         return [
             'title' => 'Ödəniş gecikir',
-            'body' => $this->payment->title.' — '.$this->payment->project?->name.' ('.number_format((float) $this->payment->amount, 2).' ₼)',
+            'body' => $this->payment->title.' — '.$this->payment->project?->name.' ('.Money::format($this->payment->amount).')',
             'project_id' => $this->payment->project_id,
         ];
     }

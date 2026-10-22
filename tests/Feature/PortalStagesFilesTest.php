@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Enums\FileVisibility;
 use App\Models\ProjectFile;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -30,7 +29,7 @@ class PortalStagesFilesTest extends TestCase
 
         $this->studio = StudioWorld::make('stages-files');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->studio->project->files()->create([
                 'category' => 'image',
                 'visibility' => FileVisibility::ClientShared->value,

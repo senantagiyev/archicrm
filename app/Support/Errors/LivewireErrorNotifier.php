@@ -2,7 +2,6 @@
 
 namespace App\Support\Errors;
 
-use App\Support\TenantContext;
 use Filament\Notifications\Notification;
 use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
@@ -189,7 +188,6 @@ class LivewireErrorNotifier
             'exception_class' => $e::class,
             'file' => $e->getFile().':'.$e->getLine(),
             'user_id' => auth('web')->id(),
-            'tenant_id' => app(TenantContext::class)->id(),
         ];
 
         // Qayda / icazə rəddi proqram xətası deyil — iz (stack trace) lazım

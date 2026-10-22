@@ -68,24 +68,25 @@
 }
 .fi-sidebar-item-btn:hover .fi-sidebar-item-icon { color: #ffffff !important; }
 
-/* Active = solid yellow pill with ink text (mockup) */
+/* Active = solid yellow pill with ink text (mockup).
+   YALNIZ birbaşa düymə (`>`): alt bəndlər (məs. «Layihələr» → «Müştərilər»)
+   aktiv valideynin İÇİNDƏDİR və nəsil seçicisi onları da sarı edirdi. */
 .fi-sidebar-item.fi-active > .fi-sidebar-item-btn,
-.fi-sidebar-item-active > .fi-sidebar-item-btn,
-.fi-sidebar-item.fi-active .fi-sidebar-item-btn {
+.fi-sidebar-item-active > .fi-sidebar-item-btn {
   background-color: var(--archi-yellow) !important;
   color: var(--archi-ink) !important;
   font-weight: 700;
   box-shadow: none !important;
 }
-.fi-sidebar-item.fi-active .fi-sidebar-item-icon,
-.fi-sidebar-item-active .fi-sidebar-item-icon,
-.fi-sidebar-item.fi-active .fi-sidebar-item-label,
-.fi-sidebar-item-active .fi-sidebar-item-label {
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn .fi-sidebar-item-icon,
+.fi-sidebar-item-active > .fi-sidebar-item-btn .fi-sidebar-item-icon,
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn .fi-sidebar-item-label,
+.fi-sidebar-item-active > .fi-sidebar-item-btn .fi-sidebar-item-label {
   color: var(--archi-ink) !important;
 }
 /* Sub-items / badges inside the dark sidebar */
 .fi-sidebar-item-badge { background-color: rgba(255,255,255,0.12) !important; color:#fff !important; }
-.fi-sidebar-item.fi-active .fi-sidebar-item-badge { background-color: rgba(0,0,0,0.12) !important; color: var(--archi-ink) !important; }
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn .fi-sidebar-item-badge { background-color: rgba(0,0,0,0.12) !important; color: var(--archi-ink) !important; }
 
 /* ---- Topbar: clean white with hairline ---- */
 .fi-topbar > nav {

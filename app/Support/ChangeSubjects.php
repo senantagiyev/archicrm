@@ -43,7 +43,7 @@ final class ChangeSubjects
 
     /**
      * Layihəyə aid obyekti tapır; növ tanınmırsa, obyekt yoxdursa, başqa
-     * layihəyə və ya başqa studiyaya aiddirsə — `null`.
+     * layihəyə aiddirsə — `null`.
      */
     public static function resolve(Project $project, ?string $type, int|string|null $id): ?Model
     {
@@ -74,12 +74,11 @@ final class ChangeSubjects
         return self::resolve($project, $type, $id);
     }
 
-    /** Obyekt bu layihəyə və onun studiyasına aiddirmi (tenant konteksti olmasa da). */
+    /** Obyekt bu layihəyə aiddirmi. */
     public static function belongsTo(Model $subject, Project $project): bool
     {
         return array_key_exists($subject->getMorphClass(), self::TYPES)
-            && (int) $subject->getAttribute('project_id') === (int) $project->getKey()
-            && (int) $subject->getAttribute('tenant_id') === (int) $project->getAttribute('tenant_id');
+            && (int) $subject->getAttribute('project_id') === (int) $project->getKey();
     }
 
     public static function key(Model $subject): string
@@ -122,7 +121,6 @@ final class ChangeSubjects
 
             $items = $class::query()
                 ->where('project_id', $project->getKey())
-                ->where('tenant_id', $project->getAttribute('tenant_id'))
                 ->when($type === 'stage', fn (Builder $query) => $query->orderBy('position'), fn (Builder $query) => $query->latest('id'))
                 ->get()
                 ->mapWithKeys(fn (Model $subject) => [self::key($subject) => self::title($subject)])

@@ -6,8 +6,8 @@ use App\Enums\ChangeRequestStatus;
 use App\Filament\Resources\ProjectResource\Pages\EditProject;
 use App\Filament\Resources\ProjectResource\RelationManagers\ChangeRequestsRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\DecisionsRelationManager;
-use App\Filament\Resources\ProjectResource\RelationManagers\PunchListRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\StagesRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\ChangeRequest;
 use App\Models\ProjectDecision;
 use App\Models\PunchListIssue;
@@ -15,7 +15,6 @@ use App\Models\Stage;
 use App\Models\User;
 use App\Support\AccessMatrix;
 use App\Support\ChangeSubjects;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,7 +50,6 @@ class ChangesInContextTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -74,7 +72,7 @@ class ChangesInContextTest extends TestCase
             ])
             ->assertHasNoTableActionErrors();
 
-        $cr = $this->inTenant(fn () => ChangeRequest::where('title', 'Divarın yerinin dəyişməsi')->sole());
+        $cr = $this->inStudio(fn () => ChangeRequest::where('title', 'Divarın yerinin dəyişməsi')->sole());
         $this->assertSame('stage', $cr->affected_entity_type);
         $this->assertSame($stage->id, $cr->affected_entity_id);
         $this->assertSame(ChangeRequestStatus::Draft, $cr->status, 'Axın eynidir — qaralama ilə başlayır.');
@@ -94,8 +92,8 @@ class ChangesInContextTest extends TestCase
             ->assertSee('Mərhələ: Eskiz')
             ->assertSee('Əlaqələndirilməyib');
 
-        $this->assertEquals([$cr->id], $this->inTenant(fn () => ChangeRequest::forSubject($stage)->pluck('id')->all()));
-        $this->assertEquals([$legacy->id], $this->inTenant(fn () => ChangeRequest::unlinked()->pluck('id')->all()));
+        $this->assertEquals([$cr->id], $this->inStudio(fn () => ChangeRequest::forSubject($stage)->pluck('id')->all()));
+        $this->assertEquals([$legacy->id], $this->inStudio(fn () => ChangeRequest::unlinked()->pluck('id')->all()));
     }
 
     public function test_a_decision_recorded_on_an_issue_is_linked_and_kept_in_its_history(): void
@@ -111,7 +109,7 @@ class ChangesInContextTest extends TestCase
             ])
             ->assertHasNoTableActionErrors();
 
-        $decision = $this->inTenant(fn () => ProjectDecision::sole());
+        $decision = $this->inStudio(fn () => ProjectDecision::sole());
         $this->assertSame('punch_list_issue', $decision->related_entity_type);
         $this->assertSame($issue->id, $decision->related_entity_id);
         $this->assertSame($this->studio->user('project_manager')->id, $decision->made_by_user_id);
@@ -125,7 +123,7 @@ class ChangesInContextTest extends TestCase
     {
         $this->asStaff('project_manager');
         $issue = $this->issue('Rozetka əyridir');
-        $this->inTenant(fn () => ChangeRequest::create([
+        $this->inStudio(fn () => ChangeRequest::create([
             'project_id' => $this->studio->project->id,
             'title' => 'Rozetkanın yeri dəyişir',
             'affected_entity_type' => 'stage',
@@ -137,7 +135,7 @@ class ChangesInContextTest extends TestCase
             ->mountTableAction('changesAndDecisions', $this->studio->stage)
             ->assertMountedActionModalSee(['Mərhələ: Eskiz', 'Dəyişiklik sorğuları', 'Rozetkanın yeri dəyişir', 'Qərarlar']);
 
-        $this->manager(PunchListRelationManager::class)
+        $this->manager(SupervisionRelationManager::class)
             ->assertTableActionVisible('changesAndDecisions', $issue)
             ->mountTableAction('changesAndDecisions', $issue)
             ->assertMountedActionModalSee('İrad: Rozetka əyridir')
@@ -147,7 +145,7 @@ class ChangesInContextTest extends TestCase
     public function test_a_scoped_manager_refuses_an_object_of_another_project(): void
     {
         $this->asStaff('owner');
-        $foreignStage = $this->inTenant(fn () => $this->studio->otherProject->stages()->create([
+        $foreignStage = $this->inStudio(fn () => $this->studio->otherProject->stages()->create([
             'name' => 'Yad mərhələ', 'position' => 1, 'weight' => 1, 'status' => 'not_started',
         ]));
 
@@ -167,13 +165,13 @@ class ChangesInContextTest extends TestCase
     {
         $this->asStaff('project_manager');
         $legacy = $this->changeRequest('Köhnə sorğu');
-        $legacyDecision = $this->inTenant(fn () => ProjectDecision::create([
+        $legacyDecision = $this->inStudio(fn () => ProjectDecision::create([
             'project_id' => $this->studio->project->id,
             'title' => 'Köhnə qərar',
             'source' => 'manual',
             'decision' => 'Parket palıd olacaq.',
         ]));
-        $foreignStage = $this->inTenant(fn () => $this->studio->otherProject->stages()->create([
+        $foreignStage = $this->inStudio(fn () => $this->studio->otherProject->stages()->create([
             'name' => 'Yad mərhələ', 'position' => 1, 'weight' => 1, 'status' => 'not_started',
         ]));
 
@@ -187,7 +185,7 @@ class ChangesInContextTest extends TestCase
 
         // Server tərəfi: birbaşa çağırış da bağlamır.
         try {
-            $this->inTenant(fn () => ChangeSubjects::link($legacy->fresh(), $foreignStage));
+            $this->inStudio(fn () => ChangeSubjects::link($legacy->fresh(), $foreignStage));
             $this->fail('Yad layihənin obyekti bağlandı.');
         } catch (InvalidArgumentException) {
         }
@@ -195,7 +193,7 @@ class ChangesInContextTest extends TestCase
 
         // Başqa studiyanın eyni layihə nömrəli obyekti də keçmir.
         $foreignStudio = StudioWorld::make('ctxforeign');
-        $this->assertNull($this->inTenant(fn () => ChangeSubjects::resolve($this->studio->project, 'stage', $foreignStudio->stage->id)));
+        $this->assertNull($this->inStudio(fn () => ChangeSubjects::resolve($this->studio->project, 'stage', $foreignStudio->stage->id)));
         $this->assertFalse(ChangeSubjects::belongsTo($foreignStudio->stage, $this->studio->project));
         $this->asStaff('project_manager');
 
@@ -206,7 +204,7 @@ class ChangesInContextTest extends TestCase
 
         $this->assertSame('stage', $legacy->fresh()->affected_entity_type);
         $this->assertSame($this->studio->stage->id, $legacy->fresh()->affected_entity_id);
-        $this->assertSame(0, $this->inTenant(fn () => ChangeRequest::unlinked()->count()));
+        $this->assertSame(0, $this->inStudio(fn () => ChangeRequest::unlinked()->count()));
 
         $issue = $this->issue('Plintus');
         $this->manager(DecisionsRelationManager::class)
@@ -280,14 +278,14 @@ class ChangesInContextTest extends TestCase
 
     private function stage(string $name): Stage
     {
-        return $this->inTenant(fn () => $this->studio->project->stages()->create([
+        return $this->inStudio(fn () => $this->studio->project->stages()->create([
             'name' => $name, 'position' => 2, 'weight' => 1, 'status' => 'not_started',
         ]));
     }
 
     private function issue(string $title): PunchListIssue
     {
-        return $this->inTenant(fn () => PunchListIssue::create([
+        return $this->inStudio(fn () => PunchListIssue::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
         ]));
@@ -296,7 +294,7 @@ class ChangesInContextTest extends TestCase
     /** @param  array<string, mixed>  $attributes */
     private function changeRequest(string $title, array $attributes = []): ChangeRequest
     {
-        return $this->inTenant(fn () => ChangeRequest::create([
+        return $this->inStudio(fn () => ChangeRequest::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
             'requested_by' => 'client',
@@ -316,13 +314,12 @@ class ChangesInContextTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 }

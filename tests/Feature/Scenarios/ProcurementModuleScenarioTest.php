@@ -2,13 +2,10 @@
 
 namespace Tests\Feature\Scenarios;
 
-use App\Enums\ApprovalStatus;
 use App\Enums\ExpenseStatus;
 use App\Models\Expense;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
-use App\Services\Finance\ProfitabilityService;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -17,6 +14,9 @@ use Tests\TestCase;
  * Scenario: the procurement side of the money — Xərclər and Satınalma
  * sifarişləri. Both feed numbers the studio pays out on, so the arithmetic has
  * to hold and neither may quietly count the same money twice.
+ *
+ * 2026-10-22: «Satınalma» modulu silindi — sifarişlər artıq maya dəyərinə
+ * düşmür; burada yalnız köhnə məlumatı qoruyan model invariantları qalır.
  */
 class ProcurementModuleScenarioTest extends TestCase
 {
@@ -33,7 +33,7 @@ class ProcurementModuleScenarioTest extends TestCase
 
     private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function supplier(): Supplier
@@ -143,17 +143,6 @@ class ProcurementModuleScenarioTest extends TestCase
         }
     }
 
-    public function test_purchase_orders_never_reach_another_studio(): void
-    {
-        $other = StudioWorld::make('qonsu2');
-        $this->order();
-
-        $visible = app(TenantContext::class)
-            ->actingAs($other->tenant->id, fn () => PurchaseOrder::count());
-
-        $this->assertSame(0, $visible, 'Başqa studiya bu studiyanın satınalma sifarişini gördü.');
-    }
-
     // -------------------------------------------------------------- Xərclər
 
     public function test_an_expense_cannot_be_approved_by_the_person_who_filed_it(): void
@@ -203,99 +192,5 @@ class ProcurementModuleScenarioTest extends TestCase
             'status' => ExpenseStatus::Approved->value,
             'created_by_user_id' => $this->studio->user('accountant')->id,
         ]));
-    }
-
-    /**
-     * A placed order is money the studio owes a supplier, so it belongs in cost.
-     * Before this the module fed no financial figure at all — a 50 000 ₼ order
-     * appeared nowhere.
-     */
-    public function test_a_placed_order_counts_as_project_cost(): void
-    {
-        $order = $this->order();
-        $order->update(['status' => 'ordered']);
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
-
-        $this->assertSame(1900.0, $result['purchases'], 'Verilmiş sifariş maya dəyərinə düşmür.');
-        $this->assertSame(1900.0, $result['cost']);
-    }
-
-    public function test_a_draft_or_cancelled_order_is_not_cost(): void
-    {
-        $this->order(); // stays draft
-
-        $cancelled = $this->order();
-        $cancelled->update(['status' => 'cancelled']);
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
-
-        $this->assertSame(
-            0.0,
-            $result['purchases'],
-            'Qaralama və ya ləğv edilmiş sifariş maya dəyərinə düşdü — heç kim onu sifariş verməyib.',
-        );
-    }
-
-    public function test_the_portfolio_cost_includes_placed_orders(): void
-    {
-        $order = $this->order();
-        $order->update(['status' => 'ordered']);
-        $order->update(['status' => 'received']);
-
-        $portfolio = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
-
-        $this->assertSame(1900.0, $portfolio['cost'], 'Portfel maya dəyəri satınalma sifarişlərini saymır.');
-    }
-
-    /**
-     * Procurement billed to the client with nothing on the paying side would show
-     * as pure profit. The report cannot invent the cost, but it must flag that it
-     * is missing rather than present the margin as real.
-     */
-    public function test_procurement_billed_with_no_recorded_cost_is_flagged(): void
-    {
-        $item = $this->studio->procurementItem;
-        $item->forceFill(['approval_status' => ApprovalStatus::Approved->value])->save();
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project->fresh());
-
-        $this->assertGreaterThan(
-            0,
-            $result['uncosted_procurement'],
-            'Müştəriyə fakturalanmış komplektasiyanın maya dəyəri yoxdur, amma hesabat bunu bildirmir.',
-        );
-    }
-
-    public function test_the_flag_clears_once_the_purchase_is_recorded(): void
-    {
-        $item = $this->studio->procurementItem;
-        $item->forceFill(['approval_status' => ApprovalStatus::Approved->value])->save();
-
-        $order = $this->order();
-        $order->update(['status' => 'ordered']);
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project->fresh());
-
-        $this->assertSame(0.0, $result['uncosted_procurement'], 'Alış qeyd olunduğu halda xəbərdarlıq qalır.');
-    }
-
-    public function test_expenses_of_another_studio_never_reach_this_cost_figure(): void
-    {
-        $other = StudioWorld::make('qonsu3');
-
-        app(TenantContext::class)->actingAs($other->tenant->id, fn () => Expense::create([
-            'project_id' => $other->project->id,
-            'category' => 'other',
-            'vendor' => 'Yad',
-            'amount' => 12345,
-            'date' => today(),
-            'status' => ExpenseStatus::Paid->value,
-            'created_by_user_id' => $other->user('accountant')->id,
-        ]));
-
-        $portfolio = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
-
-        $this->assertSame(0.0, $portfolio['cost'], 'Portfel maya dəyərinə başqa studiyanın xərci düşdü.');
     }
 }

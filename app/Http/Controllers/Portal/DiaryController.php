@@ -14,6 +14,7 @@ class DiaryController extends Controller
     public function index(int $project)
     {
         $project = $this->clientProject($project);
+        $this->markSectionSeen('diary', $project);
 
         // Qaralamalar portala düşmür — yalnız dizaynerin dərc etdikləri.
         $entries = $project->diaryEntries()

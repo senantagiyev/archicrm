@@ -3,11 +3,13 @@
 namespace App\Filament\Resources;
 
 use App\Enums\InvoiceStatus;
+use App\Filament\Concerns\ScopesToOwnProjects;
 use App\Filament\Resources\InvoiceResource\Pages;
 use App\Models\Client;
 use App\Models\Invoice;
 use App\Models\Project;
 use App\Support\AccessMatrix;
+use App\Support\Money;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Resources\Resource;
@@ -21,6 +23,8 @@ use Illuminate\Database\Eloquent\Builder;
 
 class InvoiceResource extends Resource
 {
+    use ScopesToOwnProjects;
+
     protected static ?string $model = Invoice::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-currency-dollar';
@@ -41,7 +45,7 @@ class InvoiceResource extends Resource
             Section::make('Əsas məlumatlar')->columns(2)->schema([
                 Forms\Components\Select::make('project_id')
                     ->label('Layihə')
-                    ->options(fn () => Project::query()->orderBy('name')->pluck('name', 'id'))
+                    ->options(fn () => static::projectOptions())
                     ->searchable()
                     ->preload()
                     ->required()
@@ -87,7 +91,7 @@ class InvoiceResource extends Resource
                 // AZN only, on purpose — `ExpenseResource.php` ilə eyni qayda.
                 // Sahə SƏRBƏST MƏTN idi (`maxLength(3)`), yəni operator «USD»
                 // yaza bilirdi, halbuki heç bir yerdə məzənnə çevrilməsi yoxdur:
-                // `ProfitabilityService::portfolio()` debitor borcu
+                // köhnə rentabellik hesabatı debitor borcu
                 // `SUM(total - paid_amount)` kimi valyutadan ASILI OLMADAN yığır,
                 // `PortfolioFinanceStats` isə nəticəni ₼ işarəsi ilə göstərir —
                 // 1 000 $ faktura kartda 1 000 ₼ borc kimi görünürdü. Seçimi
@@ -140,7 +144,7 @@ class InvoiceResource extends Resource
                     ->prefix(fn (Get $get) => $get('currency')),
                 Forms\Components\TextInput::make('paid_amount')
                     ->label('Ödənilmiş məbləğ')
-                    ->helperText('Ümumi məbləğdən çox ola bilməz.')
+                    ->helperText('Sənədin öz qeydidir, ümumi məbləğdən çox ola bilməz. Pulun daxil olması «Ödənişlər» bölməsində qeyd olunur — maliyyə icmalı və borc yalnız oradan hesablanır.')
                     ->numeric()
                     ->default(0)
                     ->minValue(0)
@@ -184,15 +188,22 @@ class InvoiceResource extends Resource
                     ->color(fn (InvoiceStatus $state) => $state->color()),
                 Tables\Columns\TextColumn::make('total')
                     ->label('Ümumi')
-                    ->money(fn (Invoice $r) => $r->currency)
+                    ->formatStateUsing(fn ($state, Invoice $r): string => Money::format($state, $r->currency))
+                    ->alignEnd()
                     ->sortable(),
+                // Sənədin öz qeydi — pul «Ödənişlər»dən hesablanır (form izahına bax).
                 Tables\Columns\TextColumn::make('paid_amount')
-                    ->label('Ödənilib')
-                    ->money(fn (Invoice $r) => $r->currency)
+                    ->label('Ödənilib (sənəd üzrə)')
+                    ->formatStateUsing(fn ($state, Invoice $r): string => Money::format($state, $r->currency))
+                    ->alignEnd()
                     ->sortable(),
                 Tables\Columns\TextColumn::make('due_date')
                     ->label('Ödəniş tarixi')
                     ->date('d.m.Y')
+                    // «Vaxtı keçib» statusunu heç bir əmr avtomatik qoymur — gecikmə
+                    // tarixdən göstərilir (Invoice::isOverdue).
+                    ->color(fn (Invoice $r) => $r->isOverdue() ? 'danger' : null)
+                    ->description(fn (Invoice $r) => $r->isOverdue() ? 'Vaxtı keçib' : null)
                     ->sortable(),
                 Tables\Columns\TextColumn::make('issue_date')
                     ->label('Kəsilmə tarixi')
@@ -207,7 +218,7 @@ class InvoiceResource extends Resource
                     ->options(collect(InvoiceStatus::cases())->mapWithKeys(fn ($s) => [$s->value => $s->label()])),
                 Tables\Filters\SelectFilter::make('project_id')
                     ->label('Layihə')
-                    ->options(fn () => Project::orderBy('name')->pluck('name', 'id'))
+                    ->options(fn () => static::projectOptions())
                     ->searchable(),
             ])
             ->actions([
@@ -220,7 +231,10 @@ class InvoiceResource extends Resource
                     ->color('danger')
                     ->requiresConfirmation()
                     ->modalDescription('Hesab-faktura ləğv ediləcək. Bu əməliyyat jurnalda qeyd olunur.')
-                    ->visible(fn (Invoice $r) => ! in_array($r->status, [InvoiceStatus::Draft, InvoiceStatus::Cancelled], true))
+                    // Custom action policy-ni ÖZÜ yoxlamır: əvvəl Ödənişlər = Baxış
+                    // olan layihə meneceri də «Ləğv et» düyməsini görüb basırdı.
+                    ->visible(fn (Invoice $r) => ! in_array($r->status, [InvoiceStatus::Draft, InvoiceStatus::Cancelled], true)
+                        && auth()->user()?->can('update', $r))
                     ->action(fn (Invoice $r) => $r->update(['status' => InvoiceStatus::Cancelled])),
                 Actions\DeleteAction::make()
                     ->visible(fn (Invoice $r) => $r->status === InvoiceStatus::Draft),

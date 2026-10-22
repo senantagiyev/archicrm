@@ -8,13 +8,11 @@ use App\Enums\StaffRole;
 use App\Filament\Resources\ProjectResource\Pages;
 use App\Filament\Resources\ProjectResource\RelationManagers;
 use App\Filament\Resources\ProjectResource\RelationManagers\StagesRelationManager;
-use App\Models\Client;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\AccessMatrix;
 use Filament\Actions;
 use Filament\Forms;
-use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
@@ -60,13 +58,9 @@ class ProjectResource extends Resource
     {
         return $form->schema([
             Section::make('Layihə')->columns(2)->schema([
-                Forms\Components\Select::make('client_id')
-                    ->label('Müştəri')
-                    ->options(fn () => Client::orderBy('name')->pluck('name', 'id'))
-                    ->searchable()
-                    ->required()
-                    ->native(false)
-                    ->helperText('Müştəri göstərilmədən layihə yaradıla bilməz.'),
+                // Müştəri layihənin içindən yaradılır/redaktə olunur (bənd 1) —
+                // «+» və qələm pəncərələri ClientResource-un formasını işlədir.
+                ClientResource::clientSelect(),
                 Forms\Components\TextInput::make('name')
                     ->label('Layihənin adı')
                     ->required()
@@ -195,11 +189,11 @@ class ProjectResource extends Resource
             'brief' => RelationManagers\BriefAnswersRelationManager::class,
             'stages' => StagesRelationManager::class,
             'materials' => RelationManagers\MaterialsRelationManager::class,
-            'procurement' => RelationManagers\ProcurementItemsRelationManager::class,
-            'supervision' => RelationGroup::make('Müəllif nəzarəti', [
-                RelationManagers\DiaryRelationManager::class,
-                RelationManagers\PunchListRelationManager::class,
-            ]),
+            // Fayl əsaslı komplektasiya (2026-10-22, bənd 9) — köhnə pozisiya
+            // cədvəli (procurement_items) bazada qalır, UI-dan gizlənib.
+            'procurement' => RelationManagers\ProcurementFilesRelationManager::class,
+            // Səfərlər, hesabatlar və iradlar BİR siyahıdır (2026-10-22, bənd 8).
+            'supervision' => RelationManagers\SupervisionRelationManager::class,
         ];
     }
 

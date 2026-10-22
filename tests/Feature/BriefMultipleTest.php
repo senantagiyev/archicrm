@@ -14,7 +14,6 @@ use App\Notifications\BriefPresented;
 use App\Services\Brief\BriefBuilderService;
 use App\Services\Brief\BriefService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\TranslationSeeder;
 use Filament\Facades\Filament;
@@ -54,7 +53,6 @@ class BriefMultipleTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -137,7 +135,7 @@ class BriefMultipleTest extends TestCase
         $service = app(BriefService::class);
 
         // Studiya «Brif» tabını açıb — qaralama yaranıb (defolt şablon).
-        $draft = $this->inTenant(fn () => $service->forProject($this->studio->project));
+        $draft = $this->inStudio(fn () => $service->forProject($this->studio->project));
         $this->assertFalse($draft->isPresented());
 
         // İlk göndəriş qaralamanı istifadə edir, ikinci brif yaratmır.
@@ -274,14 +272,13 @@ class BriefMultipleTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function customWithQuestion(string $name): BriefTemplate

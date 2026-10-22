@@ -7,7 +7,6 @@ use App\Filament\Resources\ClientResource\Pages\EditClient;
 use App\Filament\Resources\ClientResource\RelationManagers\ClientUsersRelationManager;
 use App\Models\Client;
 use App\Models\ClientUser;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -63,7 +62,6 @@ class PortalPasswordLoginTest extends TestCase
         $this->assertSame('aysel@example.test', $account->email);
         $this->assertSame('Aysel Məmmədova', $account->name);
         $this->assertTrue(Hash::check('Gizli-Sifre-123', $account->password), 'Şifrə heşlənmiş saxlanmalıdır.');
-        $this->assertSame($this->studio->tenant->id, $account->tenant_id, 'Portal hesabı studiyaya bağlanmadı.');
     }
 
     /** Şifrə boş qalırsa heç bir portal hesabı yaranmır — link axını dəyişmir. */
@@ -344,7 +342,6 @@ class PortalPasswordLoginTest extends TestCase
     private function asOwner(): void
     {
         $this->actingAs($this->studio->user('owner'));
-        app(TenantContext::class)->set($this->studio->tenant->id);
     }
 
     private function withPassword(string $password): ClientUser

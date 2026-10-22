@@ -32,18 +32,16 @@ use App\Models\Role;
 use App\Models\SpecificationItem;
 use App\Models\StageTemplate;
 use App\Models\Task;
-use App\Models\Tenant;
 use App\Models\TimeEntry;
 use App\Models\User;
 use App\Services\Approvals\ApprovalService;
 use App\Services\Brief\BriefRiskDetector;
 use App\Services\Brief\BriefService;
 use App\Services\Chat\ChatService;
-use App\Services\Finance\ProfitabilityService;
+use App\Services\Finance\FinanceSummary;
 use App\Services\Portal\InvitationService;
 use App\Services\Stages\StageTemplateService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\StageTemplateSeeder;
 use Database\Seeders\TranslationSeeder;
@@ -71,8 +69,6 @@ class ClientJourneyScenarioTest extends TestCase
 {
     use RefreshDatabase;
 
-    private Tenant $tenant;
-
     private User $owner;
 
     private User $manager;
@@ -87,9 +83,7 @@ class ClientJourneyScenarioTest extends TestCase
         $this->seed(BriefQuestionBankSeeder::class);
         $this->seed(StageTemplateSeeder::class);
 
-        $this->tenant = Tenant::create(['name' => 'Jurney Studio', 'slug' => 'journey', 'active' => true]);
-
-        app(TenantContext::class)->actingAs($this->tenant->id, function (): void {
+        value(function (): void {
             $this->owner = User::create([
                 'name' => 'Sahibkar', 'email' => 'owner@journey.test',
                 'password' => 'secret123', 'role' => 'owner', 'is_active' => true,
@@ -118,7 +112,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_the_whole_project_lifecycle_holds_together(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         // ── 1. Müştəri paneldən yaradılır ────────────────────────────────────
         Livewire::test(CreateClient::class)
@@ -132,7 +125,6 @@ class ClientJourneyScenarioTest extends TestCase
             ->assertHasNoFormErrors();
 
         $client = Client::where('name', 'Aysel Məmmədova')->firstOrFail();
-        $this->assertSame($this->tenant->id, $client->tenant_id, 'Müştəri cari studiyaya bağlanmadı.');
 
         // ── 2. Layihə paneldən yaradılır ─────────────────────────────────────
         Livewire::test(CreateProject::class)
@@ -147,7 +139,6 @@ class ClientJourneyScenarioTest extends TestCase
             ->assertHasNoFormErrors();
 
         $project = Project::where('name', 'Aysel — 3 otaqlı mənzil')->firstOrFail();
-        $this->assertSame($this->tenant->id, $project->tenant_id);
 
         // ── 3. Müştəriyə portal hesabı açılır ────────────────────────────────
         $portalUser = ClientUser::create([
@@ -273,9 +264,10 @@ class ClientJourneyScenarioTest extends TestCase
             '1700 − 700 = 1000 ₼ qalıq borc gözlənilirdi.',
         );
 
-        // ── 10. Xərc və saatlar → rentabellik ────────────────────────────────
+        // ── 10. Ofis xərci → «Maliyyə icmalı» ───────────────────────────────
+        // 2026-10-22: rentabellik (əmək, maya dəyəri, marja) silindi; ay üzrə
+        // daxil olan pul və ofis xərcləri `FinanceSummary`-dən gəlir.
         Expense::create([
-            'project_id' => $project->id,
             'category' => 'transport',
             'vendor' => 'Taksi',
             'amount' => 120,
@@ -285,23 +277,15 @@ class ClientJourneyScenarioTest extends TestCase
             'created_by_user_id' => $this->manager->id,
         ]);
 
-        TimeEntry::create([
-            'user_id' => $this->designer->id,
-            'project_id' => $project->id,
-            'duration_minutes' => 600,          // 10 saat
-            'hourly_cost_snapshot' => 25,       // 250 ₼
-            'comment' => 'Planlaşdırma',
-        ]);
+        $month = app(FinanceSummary::class)->forMonth(now());
 
-        $report = app(ProfitabilityService::class)->forProject($project->fresh());
+        // Daxil olan yalnız ÖDƏNİLMİŞ ödənişlərdir (700); xalis = 700 − 120 = 580.
+        $this->assertSame(700.0, $month['received']);
+        $this->assertSame(120.0, $month['expenses']);
+        $this->assertSame(580.0, $month['net']);
 
-        // Gəlir yalnız ÖDƏNİLMİŞ ödənişlərdir (700), maya dəyəri 250 + 120 = 370.
-        $this->assertSame(700.0, $report['revenue']);
-        $this->assertSame(250.0, $report['labor_cost']);
-        $this->assertSame(120.0, $report['expenses']);
-        $this->assertSame(370.0, $report['cost']);
-        $this->assertSame(330.0, $report['gross_profit']);
-        $this->assertSame(47.1, $report['margin'], '330 / 700 = 47.14…% — bir onluq dəqiqliklə.');
+        $row = collect(app(FinanceSummary::class)->projectIncome())->first(fn ($row) => $row['project']->is($project));
+        $this->assertSame(700.0, $row['received'], 'Layihə üzrə gəlir yalnız ödənilmiş ödənişlərdir.');
 
         // ── 11. Müştəri portalda eyni rəqəmləri görür ────────────────────────
         $this->actingAs($portalUser, 'customer')
@@ -312,14 +296,12 @@ class ClientJourneyScenarioTest extends TestCase
     }
 
     /**
-     * Rentabellik gəliri yalnız ödənilmiş ödənişdən götürür. Gözləyən ödəniş
-     * hesabatda gəlir kimi görünsəydi, studiya hələ almadığı pula mənfəət
-     * yazardı.
+     * «Daxil olan» yalnız ödənilmiş ödənişdən götürülür. Gözləyən ödəniş
+     * hesabatda gəlir kimi görünsəydi, studiya hələ almadığı pulu «almış» olardı.
      */
     public function test_a_pending_payment_is_not_revenue(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
@@ -328,10 +310,10 @@ class ClientJourneyScenarioTest extends TestCase
             'status' => PaymentStatus::Pending->value, 'due_date' => now()->addWeek(),
         ]);
 
-        $report = app(ProfitabilityService::class)->forProject($project->fresh());
+        $summary = app(FinanceSummary::class);
 
-        $this->assertSame(0.0, $report['revenue'], 'Gözləyən ödəniş gəlir sayıldı.');
-        $this->assertNull($report['margin'], 'Gəlir yoxdursa marja 0% deyil, «—» olmalıdır.');
+        $this->assertSame(0.0, $summary->receivedBetween(now()->subYear(), now()->addYear()), 'Gözləyən ödəniş daxil olan pul sayıldı.');
+        $this->assertSame(900.0, round((float) FinanceSummary::upcomingQuery(30)->sum('amount'), 2), 'Gözləyən ödəniş «gözlənilən»dir.');
     }
 
     /**
@@ -340,7 +322,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_an_unapproved_estimate_line_creates_no_debt(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
@@ -359,7 +340,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_a_stage_marked_done_reads_as_complete(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
@@ -393,7 +373,6 @@ class ClientJourneyScenarioTest extends TestCase
         Storage::fake('public');
 
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
         $portalUser = ClientUser::create([
@@ -439,11 +418,10 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_the_specifications_tab_opens_when_it_has_rows(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
-        app(TenantContext::class)->actingAs($this->tenant->id, fn () => SpecificationItem::create([
+        value(fn () => SpecificationItem::create([
             'project_id' => $project->id,
             'product_name' => 'Divan',
             'category' => SpecificationCategory::cases()[0]->value,
@@ -467,14 +445,13 @@ class ClientJourneyScenarioTest extends TestCase
      */
     public function test_the_approval_badge_counts_only_what_the_list_shows(): void
     {
-        app(TenantContext::class)->set($this->tenant->id);
 
         $mine = $this->bareProject();
         $mine->members()->attach($this->designer->id, ['project_role' => 'designer']);
 
         $foreign = $this->bareProject();
 
-        app(TenantContext::class)->actingAs($this->tenant->id, function () use ($mine, $foreign): void {
+        value(function () use ($mine, $foreign): void {
             foreach ([$mine, $foreign] as $project) {
                 $line = $project->budgetLines()->create([
                     'work_type' => 'İş', 'unit' => 'ədəd', 'qty' => 1,
@@ -487,7 +464,6 @@ class ClientJourneyScenarioTest extends TestCase
         });
 
         $this->actingAs($this->designer);
-        app(TenantContext::class)->set($this->tenant->id);
         AccessMatrix::flushCache();
 
         $this->assertSame(
@@ -509,7 +485,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_a_negative_time_entry_is_refused_by_the_model(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
@@ -531,7 +506,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_a_negative_purchase_order_is_refused_by_the_model(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
 
@@ -556,9 +530,8 @@ class ClientJourneyScenarioTest extends TestCase
      */
     public function test_a_dead_portal_account_releases_its_email(): void
     {
-        app(TenantContext::class)->set($this->tenant->id);
 
-        [$oldClient, $oldPortalUser] = app(TenantContext::class)->actingAs($this->tenant->id, function (): array {
+        [$oldClient, $oldPortalUser] = value(function (): array {
             $client = Client::create(['name' => 'Köhnə müştəri', 'status' => 'client']);
 
             $user = ClientUser::create([
@@ -570,9 +543,7 @@ class ClientJourneyScenarioTest extends TestCase
             return [$client, $user];
         });
 
-        $newClient = app(TenantContext::class)->actingAs(
-            $this->tenant->id,
-            fn () => Client::create(['name' => 'Yeni müştəri', 'status' => 'client']),
+        $newClient = value(fn () => Client::create(['name' => 'Yeni müştəri', 'status' => 'client']),
         );
 
         $service = app(InvitationService::class);
@@ -599,9 +570,7 @@ class ClientJourneyScenarioTest extends TestCase
         $oldClient->projects()->get()->each->delete();
         $oldClient->delete();
 
-        $invited = app(TenantContext::class)->actingAs(
-            $this->tenant->id,
-            fn () => $service->invite($newClient, 'Yeni əlaqə', 'eyni@example.test'),
+        $invited = value(fn () => $service->invite($newClient, 'Yeni əlaqə', 'eyni@example.test'),
         );
 
         $this->assertSame('eyni@example.test', $invited->email);
@@ -623,9 +592,8 @@ class ClientJourneyScenarioTest extends TestCase
      */
     public function test_a_role_still_assigned_to_someone_cannot_be_deleted(): void
     {
-        app(TenantContext::class)->set($this->tenant->id);
 
-        $role = app(TenantContext::class)->actingAs($this->tenant->id, function (): Role {
+        $role = value(function (): Role {
             $role = Role::create([
                 'key' => 'mehdud-dizayner',
                 'name' => 'Məhdud dizayner',
@@ -671,7 +639,6 @@ class ClientJourneyScenarioTest extends TestCase
      */
     public function test_a_deactivated_employee_stops_seeing_the_unread_counter(): void
     {
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
         $project->members()->attach($this->designer->id, ['project_role' => 'designer']);
@@ -690,25 +657,22 @@ class ClientJourneyScenarioTest extends TestCase
     }
 
     /**
-     * Başqa studiyanın brifi — nə oxunur, nə də YAZILIR.
+     * Başqa müştərinin brifi — nə oxunur, nə də YAZILIR.
      *
-     * `CrossStudioScenarioTest` layihə, tapşırıq, çat və sənədi örtür, brif isə
-     * orada yoxdur; halbuki brifdə ünvan, telefon, büdcə və ailə tərkibi var —
-     * sızsa, ən həssas məlumat sızır.
+     * `ClientIsolationScenarioTest` layihə, çat və sənədi örtür, brif isə orada
+     * yoxdur; halbuki brifdə ünvan, telefon, büdcə və ailə tərkibi var — sızsa,
+     * ən həssas məlumat sızır.
      */
-    public function test_a_foreign_studios_brief_is_neither_readable_nor_writable(): void
+    public function test_another_clients_brief_is_neither_readable_nor_writable(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $ourProject = $this->bareProject();
         $ourBrief = BriefFixture::present($ourProject);
         app(BriefService::class)->switchTemplate($ourBrief, BriefTemplate::where('key', 'quick')->firstOrFail());
 
-        // İkinci studiya və onun öz müştərisi.
-        $foreignTenant = Tenant::create(['name' => 'Yad Studio', 'slug' => 'yad', 'active' => true]);
-
-        [$foreignProject, $foreignPortalUser] = app(TenantContext::class)->actingAs($foreignTenant->id, function () use ($foreignTenant): array {
+        // Başqa müştəri, onun layihəsi və portal hesabı (bizim menecer üzv deyil).
+        [$foreignProject, $foreignPortalUser] = value(function (): array {
             $manager = User::create([
                 'name' => 'Yad menecer', 'email' => 'pm@yad.test',
                 'password' => 'secret123', 'role' => 'project_manager', 'is_active' => true,
@@ -725,10 +689,6 @@ class ClientJourneyScenarioTest extends TestCase
             $portalUser = ClientUser::create([
                 'client_id' => $client->id, 'name' => 'Yad portal', 'email' => 'portal@yad.test',
             ]);
-
-            // Studiyanın adı istifadə olunmasa da, tenant kontekstinin doğru
-            // qurulduğunu sənədləşdirmək üçün saxlanılır.
-            $this->assertSame($foreignTenant->id, $project->tenant_id);
 
             return [$project, $portalUser];
         });
@@ -755,23 +715,23 @@ class ClientJourneyScenarioTest extends TestCase
             $this->assertContains(
                 $attempt()->status(),
                 [403, 404],
-                'Yad studiyanın müştərisi «'.$what.'» əməliyyatını edə bildi.',
+                'Başqa müştəri «'.$what.'» əməliyyatını edə bildi.',
             );
         }
 
         $this->assertSame(
             0,
             $ourBrief->fresh()->answers()->count(),
-            'Yad studiyanın müştərisi bizim brifə cavab yazdı.',
+            'Başqa müştəri bizim brifə cavab yazdı.',
         );
 
-        // Bizim studiyanın işçisi yad layihənin brif icmalını görməməlidir.
-        $this->actingAs($this->manager);
-        app(TenantContext::class)->set($this->tenant->id);
+        // «Yalnız öz layihələri» menecer üzv olmadığı layihənin brif icmalını görməməlidir.
+        // Guard açıq yazılır: yuxarıdakı `customer` sorğuları defolt guard-ı dəyişib.
+        $this->actingAs($this->manager, 'web');
 
         $status = $this->get(route('filament.app.resources.projects.brief-review', ['record' => $foreignProject->id]))->status();
 
-        $this->assertContains($status, [403, 404], 'Menecer yad studiyanın brif icmalını açdı.');
+        $this->assertContains($status, [403, 404], 'Menecer üzv olmadığı layihənin brif icmalını açdı.');
     }
 
     /**
@@ -785,7 +745,6 @@ class ClientJourneyScenarioTest extends TestCase
     public function test_a_client_approval_in_the_portal_turns_into_debt(): void
     {
         $this->actingAs($this->owner);
-        app(TenantContext::class)->set($this->tenant->id);
 
         $project = $this->bareProject();
         $portalUser = ClientUser::create([
@@ -849,7 +808,7 @@ class ClientJourneyScenarioTest extends TestCase
     /** Hekayəyə girməyən, rəqəmləri təmiz qalsın deyə ayrıca qurulan layihə. */
     private function bareProject(): Project
     {
-        return app(TenantContext::class)->actingAs($this->tenant->id, function (): Project {
+        return value(function (): Project {
             $client = Client::create(['name' => 'Təmiz müştəri '.uniqid(), 'status' => 'client']);
 
             return Project::create([

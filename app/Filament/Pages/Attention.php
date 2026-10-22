@@ -10,6 +10,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\ProjectStatus;
 use App\Enums\StageStatus;
 use App\Enums\TaskStatus;
+use App\Filament\Pages\Concerns\ScopesToVisibleProjects;
 use App\Filament\Resources\ApprovalResource;
 use App\Filament\Resources\ProjectResource;
 use App\Filament\Resources\TaskResource;
@@ -34,6 +35,8 @@ use Illuminate\Database\Eloquent\Builder;
  */
 class Attention extends Page
 {
+    use ScopesToVisibleProjects;
+
     /** Bir blokda göstərilən sətir sayı — qalanı «hamısına bax» keçidindədir. */
     private const PREVIEW_LIMIT = 5;
 
@@ -56,16 +59,11 @@ class Attention extends Page
 
     protected string $view = 'filament.pages.attention';
 
-    /** @var array<int, int>|null Görünən layihə id-ləri (null = məhdudiyyət yoxdur). */
-    private ?array $visibleProjectIds = null;
-
-    private bool $visibleProjectIdsResolved = false;
-
     /** @var array<int, array<string, mixed>>|null Bir sorğu dövründə bir dəfə hesablanır. */
     private ?array $blocks = null;
 
     /**
-     * İcazə rol adından yox, matrisdən oxunur — Profitability ilə eyni yanaşma:
+     * İcazə rol adından yox, matrisdən oxunur — Maliyyə icmalı ilə eyni yanaşma:
      * sahibkar «analitik» adlı öz rolunu qurduqda ekran işləməlidir.
      *
      * Analytics = View kifayətdir: burada məbləğ yox, iş siyahısı var. Dizayner
@@ -239,12 +237,13 @@ class Attention extends Page
     private function overduePaymentsBlock(): array
     {
         $query = fn (): Builder => $this->scoped(
-            Payment::query()->where(fn (Builder $q) => $q
-                ->where('status', PaymentStatus::Overdue->value)
-                ->orWhere(fn (Builder $pending) => $pending
-                    ->where('status', PaymentStatus::Pending->value)
-                    ->whereNotNull('due_date')
-                    ->whereDate('due_date', '<', today())))
+            // Gecikmə TARİXDƏN hesablanır (FinanceSummary ilə eyni tərif):
+            // saxlanmış «Gecikib» statusu tək başına meyar deyil — tarixi gələcəyə
+            // keçirilmiş ödəniş burada «gecikmiş» kimi qalırdı.
+            Payment::query()
+                ->where('status', '!=', PaymentStatus::Paid->value)
+                ->whereNotNull('due_date')
+                ->whereDate('due_date', '<', today())
         );
 
         $items = $query()
@@ -381,67 +380,8 @@ class Attention extends Page
     }
 
     // ── Köməkçilər ───────────────────────────────────────────────────────────
-
-    /**
-     * Layihəyə bağlı modelləri istifadəçinin görə bildiyi layihələrlə
-     * məhdudlaşdırır. Studiya izolyasiyası BelongsToTenant qlobal skopundan
-     * gəlir; bu isə matrisin «öz layihələri» şərtidir (layihə meneceri, dizayner
-     * və s.). Hər iki filtr bir-birini əvəz etmir — biri studiyanı, digəri
-     * layihəni kəsir.
-     */
-    private function scoped(Builder $query): Builder
-    {
-        $ids = $this->accessibleProjectIds();
-
-        if ($ids !== null) {
-            $query->whereIn('project_id', $ids);
-        }
-
-        // Layihənin özü də yaşayan və aktual olmalıdır:
-        //  — layihə soft-delete olunur, mərhələ/tapşırıq/ödəniş isə yox, yəni
-        //    silinmiş layihənin işi burada diri qalırdı. `whereHas` layihənin
-        //    qlobal SoftDeletes skopunu işə salır (`stages:mark-overdue` əmri də
-        //    eyni qorumadan istifadə edir);
-        //  — arxiv statusu «bu layihə ilə daha işləmirik» deməkdir, ona görə onun
-        //    gecikmiş işi «bu gün nəyə diqqət lazımdır» sualının cavabı deyil.
-        return $query->whereHas('project', fn (Builder $project) => $project
-            ->where('status', '!=', ProjectStatus::Archived->value));
-    }
-
-    /** Eyni məhdudiyyətin `projects` cədvəlinin öz üzərində variantı. */
-    private function scopeProjects(Builder $query): Builder
-    {
-        $ids = $this->accessibleProjectIds();
-
-        return $ids === null ? $query : $query->whereKey($ids);
-    }
-
-    /**
-     * @return array<int, int>|null null = bütün layihələr (sahibkar, mühasib)
-     */
-    private function accessibleProjectIds(): ?array
-    {
-        // Bir səhifə açılışında 6 blok eyni siyahını soruşur — bir dəfə hesablanır.
-        if ($this->visibleProjectIdsResolved) {
-            return $this->visibleProjectIds;
-        }
-
-        $this->visibleProjectIdsResolved = true;
-        $user = auth()->user();
-
-        if ($user === null || ! AccessMatrix::requiresOwnProject($user)) {
-            return $this->visibleProjectIds = null;
-        }
-
-        $this->visibleProjectIds = Project::query()
-            ->where(fn (Builder $q) => $q
-                ->where('manager_user_id', $user->id)
-                ->orWhereHas('members', fn (Builder $m) => $m->whereKey($user->id)))
-            ->pluck('id')
-            ->all();
-
-        return $this->visibleProjectIds;
-    }
+    // Layihə süzgəci (`scoped`, `scopeProjects`, `accessibleProjectIds`)
+    // ScopesToVisibleProjects-dədir — Dashboard eyni qaydanı işlədir.
 
     private function daysLateLabel(\DateTimeInterface $date): string
     {

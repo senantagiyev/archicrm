@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Casts\SafeStaffRole;
 use App\Enums\StaffRole;
-use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
@@ -19,11 +18,11 @@ use Illuminate\Notifications\Notifiable;
 class User extends Authenticatable implements FilamentUser
 {
     /** @use HasFactory<UserFactory> */
-    use BelongsToTenant, HasFactory, Notifiable, SoftDeletes;
+    use HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'name', 'email', 'password', 'phone', 'role', 'role_id', 'is_active', 'locale', 'avatar_path',
-        'hourly_internal_cost', 'weekly_capacity_hours', 'is_platform_admin',
+        'hourly_internal_cost', 'weekly_capacity_hours',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -39,14 +38,12 @@ class User extends Authenticatable implements FilamentUser
             // `null` edir; rolsuz istifadəçi isə heç bir domendə heç nə görmür.
             'role' => SafeStaffRole::class,
             'is_active' => 'boolean',
-            'is_platform_admin' => 'boolean',
         ];
     }
 
     public function canAccessPanel(Panel $panel): bool
     {
-        return $this->is_active
-            && ($this->tenant_id === null || $this->tenant?->active === true);
+        return (bool) $this->is_active;
     }
 
     protected static function booted(): void
@@ -77,7 +74,6 @@ class User extends Authenticatable implements FilamentUser
         }
 
         return static::query()
-            ->where('tenant_id', $this->tenant_id)
             ->where('role', StaffRole::Owner->value)
             ->where('is_active', true)
             ->whereKeyNot($this->getKey())
@@ -89,15 +85,20 @@ class User extends Authenticatable implements FilamentUser
         return $this->role === StaffRole::Owner;
     }
 
-    public function isPlatformAdmin(): bool
-    {
-        return $this->isOwner() && $this->is_platform_admin;
-    }
-
-    /** Custom (DB) role that overrides the StaffRole enum matrix when assigned. */
+    /**
+     * The assigned DB role (Komanda → «Rol»). Access resolves from it via
+     * `Role::effectiveFor()`; `users.role` is the derived base role the code
+     * uses for notification recipients and owner checks.
+     */
     public function customRole(): BelongsTo
     {
         return $this->belongsTo(Role::class, 'role_id');
+    }
+
+    /** The role name shown in the UI — the same row access resolves from. */
+    public function roleName(): string
+    {
+        return Role::effectiveFor($this)?->name ?? $this->role?->label() ?? '—';
     }
 
     public function responsibleClients(): HasMany
@@ -120,10 +121,5 @@ class User extends Authenticatable implements FilamentUser
     public function tasks(): HasMany
     {
         return $this->hasMany(Task::class, 'assignee_user_id');
-    }
-
-    public function timeEntries(): HasMany
-    {
-        return $this->hasMany(TimeEntry::class);
     }
 }

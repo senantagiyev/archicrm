@@ -13,7 +13,6 @@ use App\Models\BriefTemplate;
 use App\Models\User;
 use App\Services\Brief\BriefRiskDetector;
 use App\Services\Brief\BriefService;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -307,9 +306,7 @@ class BriefAdminQaTest extends TestCase
             'Bank şəkilsiz gəlməlidir — bu testin şərti budur.',
         );
 
-        app(TenantContext::class)->actingAs(
-            $studio->tenant->id,
-            fn () => BriefFixture::present($studio->project),
+        value(fn () => BriefFixture::present($studio->project),
         );
 
         $this->actingAs($studio->portalUser, 'customer')
@@ -419,9 +416,7 @@ class BriefAdminQaTest extends TestCase
         Storage::fake('public');
         $studio = $this->seededStudio('tz-empty');
 
-        $brief = app(TenantContext::class)->actingAs(
-            $studio->tenant->id,
-            fn () => BriefFixture::present($studio->project),
+        $brief = value(fn () => BriefFixture::present($studio->project),
         );
 
         $html = $this->renderSpec($brief);
@@ -430,9 +425,7 @@ class BriefAdminQaTest extends TestCase
         $this->assertStringContainsString('Sifarişçi', $html);
         $this->assertStringNotContainsString('<h2>', $html, 'Cavab yoxdursa bölmə başlığı da olmamalıdır.');
 
-        $document = app(TenantContext::class)->actingAs(
-            $studio->tenant->id,
-            fn () => app(BriefService::class)->buildTechnicalSpec($brief),
+        $document = value(fn () => app(BriefService::class)->buildTechnicalSpec($brief),
         );
 
         $this->assertSame(DocumentType::TechnicalSpec, $document->type);
@@ -451,7 +444,7 @@ class BriefAdminQaTest extends TestCase
         $studio = $this->seededStudio('tz-version');
         $brief = $this->answer($studio, ['object_address' => 'Bakı']);
 
-        [$v1, $v2, $v3] = app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($brief) {
+        [$v1, $v2, $v3] = value(function () use ($brief) {
             $service = app(BriefService::class);
             $first = $service->buildTechnicalSpec($brief);
             $second = $service->buildTechnicalSpec($brief);
@@ -474,7 +467,7 @@ class BriefAdminQaTest extends TestCase
     {
         $studio = $this->seededStudio('tz-deleg');
 
-        $brief = app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($studio) {
+        $brief = value(function () use ($studio) {
             $brief = BriefFixture::present($studio->project);
             $brief->answers()->create([
                 'brief_question_id' => $this->residentialQuestion('ceiling_height_raw_mm')->id,
@@ -658,9 +651,7 @@ class BriefAdminQaTest extends TestCase
         auth()->guard('web')->logout();
         $this->app['auth']->forgetGuards();
 
-        app(TenantContext::class)->actingAs(
-            $studio->tenant->id,
-            fn () => BriefFixture::present($studio->project),
+        value(fn () => BriefFixture::present($studio->project),
         );
 
         $this->actingAs($studio->portalUser, 'customer')
@@ -684,7 +675,7 @@ class BriefAdminQaTest extends TestCase
             'total_area_sqm' => '120',
         ]);
 
-        app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($studio, $brief) {
+        value(function () use ($studio, $brief) {
             $service = app(BriefService::class);
             $service->submit($brief);
 
@@ -720,7 +711,7 @@ class BriefAdminQaTest extends TestCase
 
         $brief = $this->answer($studio, ['object_address' => 'Bakı, Nizami 1']);
 
-        app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($studio, $brief) {
+        value(function () use ($studio, $brief) {
             $service = app(BriefService::class);
             $service->submit($brief);
             $service->reopen($brief->fresh(), $studio->staff['designer'] ?? $studio->staff['owner']);
@@ -753,7 +744,7 @@ class BriefAdminQaTest extends TestCase
     {
         $studio = StudioWorld::make('tpl-'.$template->key);
 
-        return app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($studio, $template) {
+        return value(function () use ($studio, $template) {
             $brief = BriefFixture::present($studio->project);
             $brief->forceFill(['brief_template_id' => $template->id])->save();
 
@@ -787,7 +778,7 @@ class BriefAdminQaTest extends TestCase
     /** @param  array<string, string>  $byKey */
     private function answer(StudioWorld $studio, array $byKey): Brief
     {
-        return app(TenantContext::class)->actingAs($studio->tenant->id, function () use ($studio, $byKey) {
+        return value(function () use ($studio, $byKey) {
             $brief = BriefFixture::present($studio->project);
 
             foreach ($byKey as $key => $value) {
@@ -806,7 +797,7 @@ class BriefAdminQaTest extends TestCase
     /** TZ-nin HTML-i — PDF-ə getməzdən əvvəlki məzmun. */
     private function renderSpec(Brief $brief): string
     {
-        return app(TenantContext::class)->actingAs($brief->project->tenant_id, function () use ($brief) {
+        return value(function () use ($brief) {
             $service = app(BriefService::class);
 
             return view('portal.brief.technical-spec', [

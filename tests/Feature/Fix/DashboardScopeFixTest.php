@@ -8,17 +8,13 @@ use App\Enums\StageStatus;
 use App\Filament\Pages\Calendar;
 use App\Filament\Pages\ChatCenter;
 use App\Filament\Pages\Dashboard;
-use App\Filament\Widgets\CashForecastWidget;
 use App\Filament\Widgets\OwnerStatsOverview;
-use App\Filament\Widgets\PortfolioFinanceStats;
-use App\Filament\Widgets\ProfitabilityWidget;
 use App\Filament\Widgets\UpcomingDeadlinesWidget;
 use App\Models\Role;
 use App\Models\Stage;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
@@ -54,7 +50,7 @@ class DashboardScopeFixTest extends TestCase
         AccessMatrix::flushCache();
         $this->studio = StudioWorld::make('alfa');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             // Öz layihədə (dizayner üzvdür) gecikmiş tapşırıq.
             Task::create([
                 'project_id' => $this->studio->project->id,
@@ -347,7 +343,7 @@ class DashboardScopeFixTest extends TestCase
      */
     public static function widgetVisibilityMatrix(): array
     {
-        $finance = [PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class, OwnerStatsOverview::class];
+        $finance = [OwnerStatsOverview::class]; // rentabellik vidjetləri «Maliyyə icmalı» ilə əvəzləndi (2026-10-22)
 
         $cases = [];
 
@@ -376,7 +372,7 @@ class DashboardScopeFixTest extends TestCase
     /** @return array<int, class-string> */
     private function financeWidgets(): array
     {
-        return [PortfolioFinanceStats::class, CashForecastWidget::class, ProfitabilityWidget::class, OwnerStatsOverview::class];
+        return [OwnerStatsOverview::class]; // rentabellik vidjetləri «Maliyyə icmalı» ilə əvəzləndi (2026-10-22)
     }
 
     /**
@@ -412,23 +408,18 @@ class DashboardScopeFixTest extends TestCase
         return $user;
     }
 
-    /** «Gecikmiş tapşırıqlar» tile-ının dəyəri — həmişə sonuncu tile-dır. */
+    /** Gecikmiş tapşırıqların sayı (yeni İcmalda «Diqqət tələb edir» blokunda sayılır). */
     private function overdueTileValue(string $role): string
     {
         $this->actingAsFresh($role);
 
-        $tiles = (new Dashboard)->stats();
-        $overdue = collect($tiles)->firstWhere('label', 'Gecikmiş tapşırıqlar');
-
-        $this->assertNotNull($overdue, 'Gecikmə tile-ı paneldən itib.');
-
-        return $overdue['value'];
+        return (string) (new Dashboard)->overdueTaskCount();
     }
 
     /** Hər iki layihədə yaxın 14 günə mərhələ; yad layihəninkini qaytarır. */
     private function seedUpcomingStages(): Stage
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): Stage {
+        return value(function (): Stage {
             $this->studio->stage->forceFill([
                 'status' => StageStatus::InProgress->value,
                 'date_plan_end' => today()->addDays(3),
@@ -447,11 +438,11 @@ class DashboardScopeFixTest extends TestCase
     private function userWithCustomRole(string $key, array $levels, string $baseRole): User
     {
         $role = Role::firstOrCreate(
-            ['tenant_id' => $this->studio->tenant->id, 'key' => $key],
+            ['key' => $key],
             ['name' => $key, 'levels' => $levels, 'own_projects_only' => true, 'is_system' => false, 'active' => true],
         );
 
-        $user = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => User::create([
+        $user = value(fn () => User::create([
             'name' => $key, 'email' => $key.'-'.uniqid().'@fixqa.test', 'password' => 'secret123',
             'role' => $baseRole, 'role_id' => $role->id, 'is_active' => true,
         ]));

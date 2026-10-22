@@ -7,7 +7,6 @@ use App\Models\BriefQuestion;
 use App\Models\BriefSection;
 use App\Models\BriefTemplate;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -21,9 +20,8 @@ use InvalidArgumentException;
  * yalnız o sətirləri konstruktorun formasından DOĞRU ŞƏKİLDƏ qurmağa
  * cavabdehdir: açarlar unikal, variantlar renderin gözlədiyi formada.
  *
- * Sistem şablonu yerində dəyişdirilmir (bütün studiyalar üçün ortaqdır və
- * seeder onu git-dəki bankdan yenidən yazır). Onun əvəzinə `forkTemplate()`
- * studiyaya TAM nüsxə verir — copy-on-write, `Role` ilə eyni naxış.
+ * Sistem şablonu da yerində redaktə olunur (nüsxə yoxdur); ilk dəyişiklik
+ * şablonu `customized_at` ilə seeder-dən ayırır.
  */
 class BriefBuilderService
 {
@@ -101,12 +99,7 @@ class BriefBuilderService
      */
     public function createTemplate(string $name, ?string $description, User $by): BriefTemplate
     {
-        if ($by->tenant_id === null) {
-            throw new InvalidArgumentException('Fərdi brif yalnız studiyaya bağlı istifadəçi tərəfindən yaradıla bilər.');
-        }
-
         $template = BriefTemplate::create([
-            'tenant_id' => $by->tenant_id,
             'created_by_user_id' => $by->id,
             'key' => 'custom-'.Str::lower(Str::random(12)),
             'level' => BriefTemplate::LEVEL_CUSTOM,
@@ -133,135 +126,6 @@ class BriefBuilderService
     }
 
     /**
-     * Sistem şablonunun studiya nüsxəsi — «Redaktə et» düyməsinin arxası.
-     *
-     * Nə köçürülür: şablonun adı/təsviri/səviyyəsi, bütün AKTİV bölmələr (otaq
-     * bölmələri `room_type` ilə birlikdə) və onların AKTİV sualları — tip,
-     * variantlar (şəkillər daxil), şərti məntiq, qrup, məcburilik.
-     *
-     * SUAL AÇARLARI QƏSDƏN EYNİ QALIR. Açar şərti məntiqin (`skip_logic`
-     * başqa sualın açarına baxır), otaq inventarının, xülasə panelinin və
-     * şablon keçidinin (`switchTemplate()` cavabları açar üzrə köçürür)
-     * dayağıdır. Nəticədə orijinal şablonla doldurulmağa başlanmış brif
-     * nüsxəyə keçəndə müştərinin cavabları itmir. Bölmə açarı isə qlobal
-     * unikaldır, ona görə yenidən verilir.
-     *
-     * Bir studiya bir sistem şablonunun yalnız bir nüsxəsini saxlayır
-     * (DB-də unikal indeks); ikinci çağırış mövcud nüsxəni qaytarır.
-     */
-    public function forkTemplate(BriefTemplate $system, User $by): BriefTemplate
-    {
-        if (! $system->isSystem()) {
-            throw new InvalidArgumentException('Yalnız sistem şablonunun nüsxəsi yaradılır — bu brif onsuz da sizindir.');
-        }
-
-        if ($by->tenant_id === null) {
-            throw new InvalidArgumentException('Nüsxə yalnız studiyaya bağlı istifadəçi tərəfindən yaradıla bilər.');
-        }
-
-        return $this->forkForTenant($system, (int) $by->tenant_id, $by->id);
-    }
-
-    /** Studiyanın Premium brifinin adı — Roomix nümunəsində qurulmuş şəkilli tam brif. */
-    public const STUDIO_PREMIUM_NAME = [
-        'az' => 'Premium brif (şəkilli)',
-        'ru' => 'Премиум бриф (с иллюстрациями)',
-        'en' => 'Premium brief (illustrated)',
-    ];
-
-    public const STUDIO_PREMIUM_DESCRIPTION = [
-        'az' => 'Mənzil və evlər üçün tam brif: üslub, materiallar, işıqlandırma, otaqlar — şəkilli variantlarla.',
-        'ru' => 'Полный бриф для квартир и домов: стиль, материалы, освещение, комнаты — с иллюстрациями.',
-        'en' => 'Full brief for apartments and houses: style, materials, lighting, rooms — with illustrated options.',
-    ];
-
-    /**
-     * Studiyanın standart (defolt) şablonu — sistemin tam şəkilli brifinin
-     * (Roomix nümunəsi ilə qurulmuş «Yaşayış obyekti») studiyaya məxsus nüsxəsi.
-     *
-     * Niyə nüsxə: sistem sətri bütün studiyalar üçün ortaqdır və seeder onu
-     * bankdan yenidən yazır; studiya isə öz standart brifini digər fərdi briflər
-     * kimi BİRBAŞA redaktə etmək istəyir. Nüsxə siyahıda orijinalın yerini tutur
-     * və `BriefTemplate::defaultFor()` onu yeni layihələrin defoltu edir.
-     *
-     * İdempotentdir: nüsxə artıq varsa (adı dəyişdirilmiş olsa belə) toxunulmur.
-     * Studiya yaradılanda (CreateTenant) və köçürmə ilə mövcud studiyalar üçün çağırılır.
-     */
-    public function provisionStudioPremium(int $tenantId, ?int $creatorId = null): ?BriefTemplate
-    {
-        $system = BriefTemplate::default();
-
-        if ($system === null) {
-            return null;
-        }
-
-        if ($existing = $system->forkFor($tenantId)) {
-            return $existing;
-        }
-
-        $fork = $this->forkForTenant($system, $tenantId, $creatorId);
-        $fork->forceFill([
-            'name' => self::STUDIO_PREMIUM_NAME,
-            'description' => self::STUDIO_PREMIUM_DESCRIPTION,
-        ])->save();
-
-        return $fork->fresh();
-    }
-
-    private function forkForTenant(BriefTemplate $system, int $tenantId, ?int $creatorId): BriefTemplate
-    {
-        if ($existing = $system->forkFor($tenantId)) {
-            return $existing;
-        }
-
-        return DB::transaction(function () use ($system, $tenantId, $creatorId): BriefTemplate {
-            $fork = BriefTemplate::create([
-                'tenant_id' => $tenantId,
-                'created_by_user_id' => $creatorId,
-                'forked_from_id' => $system->id,
-                'key' => 'fork-'.$tenantId.'-'.Str::lower(Str::random(10)),
-                // Səviyyə qorunur: nüsxə seçim siyahısında orijinalın qrupunda
-                // (Quick / Premium) görünür və `isQuick()` məntiqi dəyişmir.
-                'level' => $system->level,
-                'name' => $system->getTranslations('name'),
-                'description' => $system->getTranslations('description') ?: null,
-                'is_default' => false,
-                'active' => true,
-                'position' => $system->position,
-            ]);
-
-            $sections = BriefSection::query()
-                ->where('brief_template_id', $system->id)
-                ->where('active', true)
-                ->orderBy('position')
-                ->orderBy('id')
-                ->get();
-
-            foreach ($sections as $section) {
-                $copy = $section->replicate(['key', 'brief_template_id']);
-                $copy->brief_template_id = $fork->id;
-                $copy->key = $this->uniqueSectionKey($fork, $section->key);
-                $copy->save();
-
-                $questions = BriefQuestion::query()
-                    ->where('brief_section_id', $section->id)
-                    ->where('active', true)
-                    ->orderBy('position')
-                    ->orderBy('id')
-                    ->get();
-
-                foreach ($questions as $question) {
-                    $clone = $question->replicate(['brief_section_id']);
-                    $clone->brief_section_id = $copy->id;
-                    $clone->save();
-                }
-            }
-
-            return $fork->fresh();
-        });
-    }
-
-    /**
      * Ad/təsvir yenilənir. Yalnız AZ yazılır, digər dillər qorunur — nüsxədə
      * orijinalın en/ru adları var və forma onları göstərmir.
      *
@@ -280,6 +144,7 @@ class BriefBuilderService
         }
 
         $template->save();
+        $template->markCustomized();
 
         if (BriefSection::where('brief_template_id', $template->id)->count() === 1) {
             $section = BriefSection::where('brief_template_id', $template->id)->first();
@@ -296,7 +161,7 @@ class BriefBuilderService
      */
     public function addQuestion(BriefTemplate $template, array $data): BriefQuestion
     {
-        $this->assertCustom($template);
+        $this->assertEditable($template);
 
         $section = filled($data['brief_section_id'] ?? null)
             ? $this->sectionOf($template, (int) $data['brief_section_id'])
@@ -326,7 +191,7 @@ class BriefBuilderService
     public function updateQuestion(BriefQuestion $question, array $data): BriefQuestion
     {
         $template = $question->template() ?? throw new InvalidArgumentException('Sualın şablonu tapılmadı.');
-        $this->assertCustom($template);
+        $this->assertEditable($template);
 
         $attributes = $this->questionAttributes($data, $question);
 
@@ -355,7 +220,7 @@ class BriefBuilderService
      */
     public function removeQuestion(BriefQuestion $question): bool
     {
-        $this->assertCustom($question->template() ?? throw new InvalidArgumentException('Sualın şablonu tapılmadı.'));
+        $this->assertEditable($question->template() ?? throw new InvalidArgumentException('Sualın şablonu tapılmadı.'));
 
         if (BriefAnswer::query()->where('brief_question_id', $question->id)->exists()) {
             $question->forceFill(['active' => false])->save();
@@ -376,7 +241,7 @@ class BriefBuilderService
      */
     public function addSection(BriefTemplate $template, array $data): BriefSection
     {
-        $this->assertCustom($template);
+        $this->assertEditable($template);
 
         $name = trim((string) ($data['name'] ?? ''));
 
@@ -404,7 +269,7 @@ class BriefBuilderService
     /** @param  array<string, mixed>  $data  name, intro, position, active */
     public function updateSection(BriefSection $section, array $data): BriefSection
     {
-        $this->assertCustom($section->template ?? throw new InvalidArgumentException('Bölmənin şablonu tapılmadı.'));
+        $this->assertEditable($section->template ?? throw new InvalidArgumentException('Bölmənin şablonu tapılmadı.'));
 
         $name = trim((string) ($data['name'] ?? ''));
 
@@ -448,7 +313,7 @@ class BriefBuilderService
      */
     public function deleteSection(BriefSection $section): void
     {
-        $this->assertCustom($section->template ?? throw new InvalidArgumentException('Bölmənin şablonu tapılmadı.'));
+        $this->assertEditable($section->template ?? throw new InvalidArgumentException('Bölmənin şablonu tapılmadı.'));
 
         if ($section->isRoomSection()) {
             throw new InvalidArgumentException('Otaq bölməsi silinmir — lazım deyilsə deaktiv edin.');
@@ -683,14 +548,12 @@ class BriefBuilderService
     }
 
     /**
-     * Sistem bankına toxunmaq qadağandır: onun sualları git-dədir və seeder-in
-     * növbəti işləməsi paneldəki dəyişikliyi səssizcə geri qaytarardı. Studiya
-     * sistem şablonunu dəyişmək istəyirsə, `forkTemplate()` nüsxə verir.
+     * Hər şablon (sistem şablonu da) birbaşa redaktə olunur. Sistem şablonu
+     * dəyişəndə `customized_at` vurulur ki, seeder git-dəki bankı yenidən
+     * yazarkən admin dəyişikliyini əzməsin (`BriefQuestionBankSeeder`).
      */
-    private function assertCustom(BriefTemplate $template): void
+    private function assertEditable(BriefTemplate $template): void
     {
-        if (! $template->isCustom()) {
-            throw new InvalidArgumentException('Sistem şablonu yerində dəyişdirilmir — «Redaktə et» ilə studiyanızın nüsxəsini yaradın.');
-        }
+        $template->markCustomized();
     }
 }

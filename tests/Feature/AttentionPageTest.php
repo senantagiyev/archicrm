@@ -10,7 +10,6 @@ use App\Models\BudgetLine;
 use App\Models\Payment;
 use App\Models\Stage;
 use App\Models\Task;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\StudioWorld;
@@ -20,7 +19,7 @@ use Tests\TestCase;
  * «Bu gün nəyə diqqət lazımdır» ekranı.
  *
  * Bütün yoxlamalar real HTTP üzərindən gedir — middleware yığını, studiya
- * konteksti (SetTenant) və Filament-in icazə yoxlaması da bu yolla işə düşür;
+ * icazələri və Filament-in icazə yoxlaması da bu yolla işə düşür;
  * birbaşa sinif çağırışı bunların heç birini sınaqdan keçirməzdi.
  */
 class AttentionPageTest extends TestCase
@@ -29,14 +28,11 @@ class AttentionPageTest extends TestCase
 
     private StudioWorld $alfa;
 
-    private StudioWorld $beta;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->alfa = StudioWorld::make('alfa');
-        $this->beta = StudioWorld::make('beta');
 
         $this->seedAttentionItems($this->alfa);
     }
@@ -73,9 +69,9 @@ class AttentionPageTest extends TestCase
      */
     private function seedAttentionItems(StudioWorld $world): void
     {
-        $prefix = strtoupper(explode(' ', $world->tenant->name)[0]);
+        $prefix = strtoupper($world->slug);
 
-        app(TenantContext::class)->actingAs($world->tenant->id, function () use ($world, $prefix): void {
+        value(function () use ($world, $prefix): void {
             Stage::create([
                 'project_id' => $world->project->id,
                 'name' => $prefix.'_GECIKMIS_MERHELE',
@@ -141,39 +137,11 @@ class AttentionPageTest extends TestCase
 
     // ── Studiya izolyasiyası — ən vacib yoxlama ──────────────────────────────
 
-    public function test_another_studios_overdue_items_never_appear(): void
-    {
-        $this->seedAttentionItems($this->beta);
-
-        $content = $this->pageFor($this->beta, 'owner');
-
-        foreach ([
-            'ALFA_GECIKMIS_MERHELE',
-            'ALFA_GECIKMIS_TAPSIRIQ',
-            'ALFA_GECIKMIS_ODENIS',
-            'ALFA_GECIKMIS_RAZILASDIRMA',
-            $this->alfa->project->name,
-        ] as $needle) {
-            $this->assertStringNotContainsStringQuietly(
-                $needle,
-                $content,
-                'Beta studiyasının «diqqət» ekranında Alfa studiyasının elementi göründü: '.$needle,
-            );
-        }
-
-        // Müsbət tərəf: öz elementini görür, yəni ekran sadəcə boş qalmayıb.
-        $this->assertStringContainsStringQuietly(
-            'BETA_GECIKMIS_MERHELE',
-            $content,
-            'Beta studiyası öz gecikmiş mərhələsini görmədi — yoxlama mənasızlaşır.',
-        );
-    }
-
     public function test_a_studio_with_nothing_seeded_sees_only_calm_messages(): void
     {
-        // Beta-ya heç nə əlavə edilməyib: Alfa-nın sətirləri sızsaydı, bu blok
-        // boş qalmazdı.
-        $content = $this->pageFor($this->beta, 'owner');
+        // Gecikmiş mərhələ qalmayanda blok sakit mesaj göstərir.
+        Stage::query()->where('name', 'like', '%_GECIKMIS_MERHELE')->delete();
+        $content = $this->pageFor($this->alfa, 'owner');
 
         $this->assertStringContainsStringQuietly(
             'Gecikmiş mərhələ yoxdur.',
@@ -208,7 +176,7 @@ class AttentionPageTest extends TestCase
     {
         // PM «öz layihələri» rejimindədir; otherProject-in meneceri sahibkardır
         // və PM orada üzv deyil, deməki oradakı gecikmə onun siyahısına düşmür.
-        app(TenantContext::class)->actingAs($this->alfa->tenant->id, fn () => Stage::create([
+        value(fn () => Stage::create([
             'project_id' => $this->alfa->otherProject->id,
             'name' => 'YAD_LAYIHE_MERHELESI',
             'position' => 9,
@@ -267,7 +235,7 @@ class AttentionPageTest extends TestCase
     {
         // Vaxtı çatmamış razılaşdırma gözləyənlər sırasındadır, amma gecikmiş
         // kimi işarələnməməlidir — əks halda vurğu mənasını itirir.
-        app(TenantContext::class)->actingAs($this->alfa->tenant->id, function (): void {
+        value(function (): void {
             Approval::query()
                 ->where('status', ApprovalStatus::Pending->value)
                 ->whereNotNull('respond_by')
@@ -317,7 +285,7 @@ class AttentionPageTest extends TestCase
 
     public function test_a_finished_task_is_not_listed(): void
     {
-        app(TenantContext::class)->actingAs($this->alfa->tenant->id, fn () => Task::create([
+        value(fn () => Task::create([
             'project_id' => $this->alfa->project->id,
             'stage_id' => $this->alfa->stage->id,
             'title' => 'ALFA_BITMIS_TAPSIRIQ',

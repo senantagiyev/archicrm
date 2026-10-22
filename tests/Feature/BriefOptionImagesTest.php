@@ -140,10 +140,11 @@ class BriefOptionImagesTest extends TestCase
     }
 
     /**
-     * Sual bankın nəzarətindədir: paneldən yaratmaq/silmək bağlıdır, çünki
-     * belə sətir seeder-in növbəti işləməsində bankla ziddiyyətə düşərdi.
+     * Şəkil ekranı sual YARATMIR — suallar şablonun konstruktorunda (Briflər →
+     * Suallar) qurulur və orada şablonu seeder-dən ayırır. Bərpa / birdəfəlik
+     * silmə heç kimə açıq deyil.
      */
-    public function test_questions_cannot_be_created_or_deleted_from_the_panel(): void
+    public function test_the_image_screen_never_creates_questions(): void
     {
         $owner = User::create([
             'name' => 'Sahib', 'email' => 'owner@test.az', 'password' => 'secret123', 'role' => 'owner',
@@ -151,8 +152,7 @@ class BriefOptionImagesTest extends TestCase
         $question = $this->imageQuestion($this->section());
         $policy = new BriefQuestionPolicy;
 
-        $this->assertFalse($policy->create($owner));
-        $this->assertFalse($policy->delete($owner, $question));
+        $this->assertFalse(BriefQuestionResource::canCreate());
         $this->assertFalse($policy->forceDelete($owner, $question));
         $this->assertFalse($policy->restore($owner, $question));
 

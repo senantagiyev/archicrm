@@ -6,9 +6,9 @@ use App\Filament\Pages\Calendar;
 use App\Models\Meeting;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Livewire\Features\SupportRedirects\SupportRedirects;
 use Livewire\Livewire;
 use Tests\Support\StudioWorld;
@@ -33,7 +33,6 @@ class CalendarCrudTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -100,7 +99,7 @@ class CalendarCrudTest extends TestCase
 
     public function test_an_own_projects_role_cannot_open_a_foreign_projects_meeting(): void
     {
-        $foreign = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Meeting::create([
+        $foreign = value(fn () => Meeting::create([
             'project_id' => $this->studio->otherProject->id,
             'title' => 'Yad layihənin görüşü',
             'starts_at' => now()->addDay(),
@@ -108,7 +107,7 @@ class CalendarCrudTest extends TestCase
 
         $this->asStaff('designer');
 
-        // Sorğu tenant/üzvlük süzgəcindən keçir, yad görüş TAPILMIR. Əvvəl bu
+        // Sorğu üzvlük süzgəcindən keçir, yad görüş TAPILMIR. Əvvəl bu
         // xəta brauzerə ümumi «Error» pəncərəsi kimi çıxırdı; indi admin
         // izahlı bildiriş görür, modal isə ümumiyyətlə açılmır (yad görüşün
         // məlumatı formaya doldurulmur).
@@ -131,6 +130,93 @@ class CalendarCrudTest extends TestCase
         Livewire::test(Calendar::class)->assertActionHidden('createMeeting');
     }
 
+    /**
+     * «Görüşlər» modulu silindi (sahibkar, 2026-10-22) — görüşlər YALNIZ
+     * təqvimdən idarə olunur, ona görə köhnə resursun HƏR sahəsi təqvimin
+     * modalında olmalıdır: layihə, başlıq, vaxt, yer, onlayn keçid,
+     * iştirakçılar, protokol keçidi, qeydlər.
+     */
+    public function test_every_meeting_field_is_managed_from_the_calendar(): void
+    {
+        $owner = $this->asStaff('owner');
+        $designer = $this->studio->user('designer');
+
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
+                'project_id' => $this->studio->project->id,
+                'title' => 'Tam görüş',
+                'starts_at' => '2026-11-03 10:00:00',
+                'ends_at' => '2026-11-03 11:30:00',
+                'location' => 'Ofis, 2-ci mərtəbə',
+                'online_link' => 'https://meet.test/abc',
+                'participants' => [$owner->id, $designer->id],
+                'recording_link' => 'https://rec.test/protokol',
+                'notes' => 'Eskizləri gətirmək',
+            ])
+            ->assertHasNoActionErrors();
+
+        $meeting = Meeting::where('title', 'Tam görüş')->sole();
+        $this->assertSame('Ofis, 2-ci mərtəbə', $meeting->location);
+        $this->assertSame('https://meet.test/abc', $meeting->online_link);
+        $this->assertSame([$owner->id, $designer->id], array_map('intval', $meeting->participants));
+        $this->assertSame('https://rec.test/protokol', $meeting->recording_link);
+        $this->assertSame('Eskizləri gətirmək', $meeting->notes);
+        $this->assertSame('2026-11-03 11:30', $meeting->ends_at->format('Y-m-d H:i'));
+
+        Livewire::test(Calendar::class)
+            ->mountAction('editMeeting', ['meeting' => $meeting->id])
+            ->assertActionDataSet([
+                'location' => 'Ofis, 2-ci mərtəbə',
+                'participants' => [$owner->id, $designer->id],
+                'notes' => 'Eskizləri gətirmək',
+            ])
+            ->setActionData([
+                'project_id' => $this->studio->otherProject->id,
+                'location' => 'Obyekt',
+                'online_link' => null,
+                'participants' => [$designer->id],
+                'recording_link' => 'https://rec.test/yeni',
+                'notes' => 'Yeniləndi',
+            ])
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $meeting->refresh();
+        $this->assertSame($this->studio->otherProject->id, $meeting->project_id);
+        $this->assertSame('Obyekt', $meeting->location);
+        $this->assertNull($meeting->online_link);
+        $this->assertSame([$designer->id], array_map('intval', $meeting->participants));
+        $this->assertSame('https://rec.test/yeni', $meeting->recording_link);
+        $this->assertSame('Yeniləndi', $meeting->notes);
+    }
+
+    public function test_the_meetings_module_is_gone_and_links_point_to_the_calendar(): void
+    {
+        $this->assertFileDoesNotExist(app_path('Filament/Resources/MeetingResource.php'));
+        $this->assertFalse(Route::has('filament.app.resources.meetings.index'));
+        $this->assertFalse(Route::has('filament.app.resources.meetings.edit'));
+
+        $this->asStaff('owner');
+        $meeting = Meeting::create([
+            'project_id' => $this->studio->project->id,
+            'title' => 'Keçidli görüş',
+            'starts_at' => '2026-10-20 10:00:00',
+        ]);
+
+        // Təqvim lentindəki ehtiyat keçid də, bildiriş keçidi də təqvimin
+        // redaktə modalını açır.
+        $events = $this->getJson(route('calendar.events', ['start' => '2026-10-01', 'end' => '2026-10-31']))->json();
+        $event = collect($events)->firstWhere('extendedProps.meetingId', $meeting->id);
+        $this->assertSame(Calendar::meetingUrl($meeting), $event['url']);
+
+        // Filament-in `?action=` / `?actionArguments=` mexanizmi səhifə açılan
+        // kimi modalı açır.
+        $url = urldecode(Calendar::meetingUrl($meeting));
+        $this->assertStringContainsString('action=editMeeting', $url);
+        $this->assertStringContainsString('actionArguments[meeting]='.$meeting->id, $url);
+        $this->get(Calendar::meetingUrl($meeting))->assertOk();
+    }
+
     private function asStaff(string $role): User
     {
         $user = $this->studio->user($role);
@@ -143,7 +229,6 @@ class CalendarCrudTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

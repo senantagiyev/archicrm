@@ -15,6 +15,9 @@
                         <div class="min-w-0">
                             <h2 class="flex items-center gap-2 text-body-lg font-semibold">
                                 <span class="truncate">{{ $project->name }}</span>
+                                {{-- Son baxışdan sonra açılan elementlərin cəmi — müştəri hansı
+                                     layihədə yenilik olduğunu kartdan görür (sayğaclar yaddaşdadır). --}}
+                                <x-portal.badge :count="app(\App\Services\Portal\PortalBadges::class)->projectNewItems(auth('customer')->user(), $project->id)" data-project-badge="{{ $project->id }}" />
                                 {{-- Alt-layihə eyni obyektin davamıdır; nişan olmadan
                                      müştəri siyahıda iki ayrı layihə görür. --}}
                                 @if ($project->isSubproject())

@@ -7,6 +7,7 @@ use App\Enums\Domain;
 use App\Enums\PaymentStatus;
 use App\Enums\StageStatus;
 use App\Enums\TaskStatus;
+use App\Filament\Pages\Calendar as CalendarPage;
 use App\Filament\Resources\TaskResource;
 use App\Models\Invoice;
 use App\Models\Meeting;
@@ -61,7 +62,7 @@ class CalendarController extends Controller
                 'start' => $m->starts_at->toIso8601String(),
                 'end' => $m->ends_at?->toIso8601String(),
                 'color' => '#2563eb',
-                'url' => url("{$adminPath}/meetings/{$m->id}/edit"),
+                'url' => CalendarPage::meetingUrl($m),
                 // Təqvim görüşü öz modalında redaktə/silir (Calendar::editMeeting);
                 // `url` JS olmadan və ya icazəsiz halda ehtiyat keçiddir.
                 'extendedProps' => ['meetingId' => $m->id],

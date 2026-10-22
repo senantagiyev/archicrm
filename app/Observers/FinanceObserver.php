@@ -6,10 +6,12 @@ use App\Enums\StaffRole;
 use App\Models\BudgetLine;
 use App\Models\Payment;
 use App\Models\ProcurementItem;
+use App\Models\Project;
 use App\Models\User;
 use App\Notifications\AutomationAlert;
 use App\Services\Automation\AutomationEngine;
 use App\Services\Finance\ProjectFinanceService;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -26,19 +28,15 @@ class FinanceObserver
         if ($model instanceof Payment && app(AutomationEngine::class)->isEnabled('rule-28')) {
             $model->loadMissing('project');
 
-            // Scoped to the payment's studio: this observer also fires from CLI,
-            // seeders and imports, where the tenant scope is inert and a plain
-            // role query would page every studio's accountant.
             $recipients = User::query()
                 ->where('is_active', true)
                 ->whereIn('role', [StaffRole::Owner->value, StaffRole::Accountant->value])
-                ->when($model->tenant_id, fn ($query, $tenantId) => $query->where('tenant_id', $tenantId))
                 ->get();
 
             foreach ($recipients as $user) {
                 $user->notify(new AutomationAlert(
                     'Yeni ödəniş qeydə alındı',
-                    ($model->title ? $model->title.' — ' : '').number_format((float) $model->amount, 2).' ₼'
+                    ($model->title ? $model->title.' — ' : '').Money::format($model->amount)
                         .($model->project ? ' ('.$model->project->name.')' : ''),
                     null,
                     ['payment_id' => $model->id, 'project_id' => $model->project_id],
@@ -51,6 +49,18 @@ class FinanceObserver
     public function saved(Model $model): void
     {
         $this->recalculate($model);
+
+        // Qeyd başqa layihəyə köçürülübsə, KÖHNƏ layihənin borcu da yenilənməlidir:
+        // əvvəl yalnız yeni layihə yenidən hesablanırdı və köhnə layihədə artıq
+        // orada olmayan ödəniş/smeta borcda qalırdı. (`saved` `syncOriginal()`-dan
+        // ƏVVƏL işləyir, ona görə `getOriginal()` köhnə dəyəri verir.)
+        if ($model->wasChanged('project_id') && $model->getOriginal('project_id')) {
+            $previous = Project::query()->withTrashed()->find($model->getOriginal('project_id'));
+
+            if ($previous) {
+                $this->finance->recalculateDebt($previous);
+            }
+        }
     }
 
     public function deleted(Model $model): void
@@ -60,7 +70,13 @@ class FinanceObserver
 
     private function recalculate(BudgetLine|Payment|ProcurementItem|Model $model): void
     {
-        $model->loadMissing('project');
+        // `loadMissing` əvvəlcədən yüklənmiş KÖHNƏ layihəni saxlayırdı: Filament
+        // redaktəsində policy yoxlaması `project`-i yükləyir, sonra `project_id`
+        // dəyişir — borc yeni layihə əvəzinə köhnəsi üçün hesablanırdı.
+        if (! $model->relationLoaded('project')
+            || (int) $model->project?->getKey() !== (int) $model->project_id) {
+            $model->load('project');
+        }
 
         if ($model->project) {
             $this->finance->recalculateDebt($model->project);

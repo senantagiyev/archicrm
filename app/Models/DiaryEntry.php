@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Enums\DiaryEntryKind;
 use App\Enums\DiaryEntryStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,7 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class DiaryEntry extends Model
 {
-    use BelongsToTenant, HasFactory;
+    use HasFactory;
 
     protected $fillable = [
         'project_id', 'author_user_id', 'kind', 'visited_on', 'body', 'status', 'photos', 'published_at',

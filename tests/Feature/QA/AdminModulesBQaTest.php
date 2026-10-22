@@ -15,9 +15,9 @@ use App\Enums\TaskStatus;
 use App\Filament\Pages\Attention;
 use App\Filament\Pages\ChatCenter;
 use App\Filament\Pages\Dashboard;
-use App\Filament\Pages\TaskPlanner;
 use App\Filament\Resources\AutomationRuleResource\Pages\ListAutomationRules;
 use App\Filament\Resources\TaskResource;
+use App\Filament\Resources\TaskResource\Pages\ListTasks;
 use App\Filament\Widgets\MyTasksWidget;
 use App\Filament\Widgets\UpcomingDeadlinesWidget;
 use App\Models\Approval;
@@ -41,7 +41,6 @@ use App\Services\Chat\ChatService;
 use App\Services\Projects\ReadinessService;
 use App\Services\Stages\StageTemplateService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\AutomationRuleSeeder;
 use Database\Seeders\RoleSeeder;
 use Database\Seeders\StageTemplateSeeder;
@@ -83,13 +82,11 @@ class AdminModulesBQaTest extends TestCase
         $this->w = StudioWorld::make('alpha');
 
         // Bütün testlər studiyanın daxilində işləyir.
-        app(TenantContext::class)->set($this->w->tenant->id);
         Filament::setTenant(null, true);
     }
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -578,7 +575,7 @@ class AdminModulesBQaTest extends TestCase
 
         $this->asUser('owner');
 
-        $planner = Livewire::test(TaskPlanner::class)->instance();
+        $planner = Livewire::test(ListTasks::class)->instance();
         $groups = $planner->getGroupedTasks();
 
         // StudioWorld-ün öz «Planlaşdırma» tapşırığı da `todo`-dadır.
@@ -597,7 +594,7 @@ class AdminModulesBQaTest extends TestCase
      */
     public function test_task_planner_has_no_move_action(): void
     {
-        $methods = get_class_methods(TaskPlanner::class);
+        $methods = get_class_methods(ListTasks::class);
 
         foreach (['moveTask', 'updateStatus', 'setStatus', 'move', 'reorder', 'drop'] as $expected) {
             $this->assertNotContains($expected, $methods, "TaskPlanner::{$expected}() gözlənilmirdi.");
@@ -612,10 +609,10 @@ class AdminModulesBQaTest extends TestCase
 
         $this->asUser('owner');
 
-        $component = Livewire::test(TaskPlanner::class);
+        $component = Livewire::test(ListTasks::class);
         $this->assertSame(2, $component->instance()->getTotalCount());
 
-        $component->set('scope', 'mine');
+        $component->set('boardScope', 'mine');
         $this->assertSame(1, $component->instance()->getTotalCount());
     }
 
@@ -983,56 +980,22 @@ class AdminModulesBQaTest extends TestCase
         $this->assertSame($approvalsBefore + 1, Approval::count(), 'Düzəliş tapşırığı yeni razılaşdırma tetikləmir.');
     }
 
-    /**
-     * QA TAPINTI [BLOKER] — DÜZƏLDİLDİ: studiya üçün «copy-on-write» override
-     * düzgün yaranır.
-     *
-     * `tenant_id` artıq modelin `$fillable` siyahısındadır (yəni
-     * `updateOrCreate()` onu sükutla atmır), AutomationRuleResource-un
-     * ToggleColumn-u isə override sətrini `forceFill()` ilə yazır. Nəticə:
-     * studiyanın «söndür» qərarı ÖZ sətrini yaradır, platformanın
-     * (`tenant_id = null`) sətri toxunulmaz qalır.
-     */
-    public function test_automation_rule_tenant_override_keeps_tenant_id(): void
+    /** Admin açarı seed olunmuş qaydanın özünü söndürür — bir kod, bir sətir. */
+    public function test_automation_toggle_switches_the_seeded_rule_itself(): void
     {
         $this->seed(AutomationRuleSeeder::class);
 
-        $this->assertContains('tenant_id', (new AutomationRule)->getFillable());
-
-        $created = AutomationRule::updateOrCreate(
-            ['tenant_id' => $this->w->tenant->id, 'code' => 'rule-18-override-probe'],
-            ['name' => 'Test', 'trigger' => 'test', 'priority' => 'medium', 'enabled' => false],
-        );
-
-        $this->assertSame(
-            $this->w->tenant->id,
-            $created->tenant_id,
-            'tenant_id fillable-dır — studiya override-ı öz studiyasına yazılır.'
-        );
-
-        // Admin paneldəki açarın özü: platforma qaydası söndürüləndə override yaranır.
-        $platformRule = AutomationRule::query()->whereNull('tenant_id')->where('code', 'rule-18')->firstOrFail();
-        $this->assertTrue((bool) $platformRule->enabled);
+        $rule = AutomationRule::query()->where('code', 'rule-18')->firstOrFail();
+        $this->assertTrue((bool) $rule->enabled);
 
         $this->asUser('owner');
 
         Livewire::test(ListAutomationRules::class)
-            ->call('updateTableColumnState', 'enabled', (string) $platformRule->getKey(), false);
+            ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
 
-        $this->assertTrue(
-            (bool) $platformRule->fresh()->enabled,
-            'Platforma sətri toxunulmur — digər studiyaların bildirişləri sönmür.'
-        );
+        $this->assertFalse((bool) $rule->fresh()->enabled);
+        $this->assertSame(1, AutomationRule::query()->where('code', 'rule-18')->count(), 'Dublikat sətir yarandı.');
 
-        $override = AutomationRule::query()
-            ->where('tenant_id', $this->w->tenant->id)
-            ->where('code', 'rule-18')
-            ->first();
-
-        $this->assertNotNull($override, 'Studiya üçün ayrıca override sətri yaranmalıdır.');
-        $this->assertFalse((bool) $override->enabled);
-
-        // Mühərrik override-i görür: studiyada qayda sönür.
         app(AutomationEngine::class)->flush();
         $this->assertFalse(app(AutomationEngine::class)->isEnabled('rule-18'));
     }
@@ -1182,8 +1145,8 @@ class AdminModulesBQaTest extends TestCase
 
         $dashboard = new Dashboard;
 
-        $overdueTile = collect($dashboard->stats())->firstWhere('label', 'Gecikmiş tapşırıqlar');
-        $this->assertSame('1', $overdueTile['value'], 'Sayğac yalnız öz layihəsinin gecikmiş tapşırığını sayır.');
+        $overdueCount = $dashboard->overdueTaskCount();
+        $this->assertSame(1, $overdueCount, 'Sayğac yalnız öz layihəsinin gecikmiş tapşırığını sayır.');
 
         $todayTitles = $dashboard->todayTasks()->pluck('title')->all();
         $this->assertContains('Öz layihəmin gecikmiş işi', $todayTitles);
@@ -1194,8 +1157,8 @@ class AdminModulesBQaTest extends TestCase
         );
         $this->assertNotContains(
             $this->w->otherProject->name,
-            $dashboard->recentProjects()->pluck('name')->all(),
-            '«Son layihələr» siyahısı da eyni filtrlə kəsilir.'
+            $dashboard->activeProjects()->pluck('name')->all(),
+            '«Aktiv layihələr» siyahısı da eyni filtrlə kəsilir.'
         );
 
         // İki ekran indi eyni sual üzrə eyni cavabı verir.
@@ -1206,8 +1169,8 @@ class AdminModulesBQaTest extends TestCase
         // Sahibkar bütün studiyaya baxır — filtr rola görə işləyir, söndürülməyib.
         $this->asUser('owner');
         $this->assertSame(
-            '2',
-            collect((new Dashboard)->stats())->firstWhere('label', 'Gecikmiş tapşırıqlar')['value'],
+            2,
+            (new Dashboard)->overdueTaskCount(),
             'Sahibkar hər iki gecikmiş işi sayır.'
         );
     }

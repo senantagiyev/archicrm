@@ -8,17 +8,9 @@ use App\Enums\LeadStatus;
 use App\Enums\ProjectStatus;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\StaffRole;
+use App\Filament\Pages\Calendar;
 use App\Filament\Resources\ClientResource\Pages\ListClients;
 use App\Filament\Resources\LeadResource;
-use App\Filament\Resources\LeadResource\Pages\ListLeads;
-use App\Filament\Resources\MeetingResource\Pages\CreateMeeting;
-use App\Filament\Resources\MeetingResource\Pages\ListMeetings;
-use App\Filament\Resources\PurchaseOrderResource\Pages\ListPurchaseOrders;
-use App\Filament\Resources\SupplierResource\Pages\ListSuppliers;
-use App\Filament\Resources\TenantResource;
-use App\Filament\Resources\TenantResource\Pages\CreateTenant;
-use App\Filament\Resources\TimeEntryResource\Pages\CreateTimeEntry;
-use App\Filament\Resources\TimeEntryResource\Pages\ListTimeEntries;
 use App\Filament\Resources\TranslationResource;
 use App\Filament\Resources\UserResource\Pages\CreateUser;
 use App\Filament\Resources\UserResource\Pages\EditUser;
@@ -30,14 +22,12 @@ use App\Models\Meeting;
 use App\Models\ProcurementItem;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\Role;
 use App\Models\Supplier;
-use App\Models\Tenant;
 use App\Models\TimeEntry;
 use App\Models\Translation;
 use App\Models\User;
-use App\Services\Finance\ProfitabilityService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,8 +42,8 @@ use Tests\TestCase;
  * QA — Admin modulları, A dəsti.
  *
  * Lead, Client, Meeting, Supplier, PurchaseOrder, TimeEntry, Translation,
- * Tenant, User. Hər modul üçün: MƏQSƏD işləyirmi, CRUD tamlığı, silmə
- * təsirləri, icazələr, tenant scope.
+ * User. Hər modul üçün: MƏQSƏD işləyirmi, CRUD tamlığı, silmə təsirləri,
+ * icazələr.
  *
  * Tapıntılar `// QA TAPINTI:` şərhi ilə işarələnib — testlər faktiki (indiki)
  * davranışı təsbit edir, ona görə yaşıl bitir. `— DÜZƏLDİLDİ` qeydi olan
@@ -66,14 +56,11 @@ class AdminModulesAQaTest extends TestCase
 
     private StudioWorld $alfa;
 
-    private StudioWorld $beta;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->alfa = StudioWorld::make('alpha');
-        $this->beta = StudioWorld::make('beta');
     }
 
     /** Filament səhifəsini konkret studiyanın konkret işçisi kimi aç. */
@@ -82,15 +69,14 @@ class AdminModulesAQaTest extends TestCase
         $user = $world->user($role);
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($world->tenant->id);
         AccessMatrix::flushCache();
 
         return $user;
     }
 
-    private function inTenant(StudioWorld $world, callable $callback): mixed
+    private function inStudio(StudioWorld $world, callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($world->tenant->id, $callback);
+        return value($callback);
     }
 
     /**
@@ -111,7 +97,7 @@ class AdminModulesAQaTest extends TestCase
     /** MƏQSƏD işləyir: lid → müştəri konversiyası bütün sahələri köçürür və lidi "Qazanılıb" edir. */
     public function test_lead_purpose_conversion_to_client_works(): void
     {
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Rəşad',
             'last_name' => 'Əliyev',
             'company' => 'Əliyev MMC',
@@ -124,7 +110,7 @@ class AdminModulesAQaTest extends TestCase
             'notes' => 'Qeyd',
         ]));
 
-        $client = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($lead));
+        $client = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($lead));
 
         $this->assertSame('Rəşad Əliyev', $client->name);
         $this->assertSame('Əliyev MMC', $client->company);
@@ -133,7 +119,6 @@ class AdminModulesAQaTest extends TestCase
         $this->assertSame('2026-01-10', $client->first_contact_at->toDateString());
         $this->assertSame(LeadStatus::Won, $lead->fresh()->status);
         // Konversiya yeni müştərini eyni studiyaya möhürləyir.
-        $this->assertSame($this->alfa->tenant->id, $client->tenant_id);
     }
 
     /**
@@ -152,12 +137,12 @@ class AdminModulesAQaTest extends TestCase
      */
     public function test_lead_conversion_is_idempotent_and_reuses_the_linked_client(): void
     {
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Nigar', 'last_name' => 'Həsənova',
             'phone' => '+994501234567', 'status' => LeadStatus::Negotiation->value,
         ]));
 
-        $first = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($lead));
+        $first = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($lead));
 
         $this->assertTrue($first->wasRecentlyCreated);
         $this->assertTrue(Schema::hasColumn('leads', 'client_id'), 'Lid → müştəri izi saxlanılmalıdır.');
@@ -165,11 +150,11 @@ class AdminModulesAQaTest extends TestCase
 
         // Operator statusu geri çevirir (status sadəcə fillable sahədir, keçid nəzarəti yoxdur).
         $lead->update(['status' => LeadStatus::Negotiation->value]);
-        $second = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($lead->fresh()));
+        $second = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($lead->fresh()));
 
         $this->assertSame($first->id, $second->id, 'İkinci çağırış mövcud müştərini qaytarmalıdır.');
         $this->assertFalse($second->wasRecentlyCreated);
-        $this->assertSame(1, $this->inTenant(
+        $this->assertSame(1, $this->inStudio(
             $this->alfa,
             fn () => Client::where('name', 'Nigar Həsənova')->count()
         ), 'Dublikat müştəri yaranmamalıdır.');
@@ -177,8 +162,8 @@ class AdminModulesAQaTest extends TestCase
         $this->assertSame(LeadStatus::Won, $lead->fresh()->status);
 
         // İcazə verilən tərəf: bağlı müştəri silinibsə lid dalanda qalmır.
-        $this->inTenant($this->alfa, fn () => Client::find($first->id)->delete());
-        $third = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($lead->fresh()));
+        $this->inStudio($this->alfa, fn () => Client::find($first->id)->delete());
+        $third = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($lead->fresh()));
 
         $this->assertTrue($third->wasRecentlyCreated, 'Silinmiş müştəridən sonra yenisi yaradılmalıdır.');
         $this->assertNotSame($first->id, $third->id);
@@ -198,38 +183,38 @@ class AdminModulesAQaTest extends TestCase
      */
     public function test_unknown_lead_source_falls_back_to_other_and_is_kept_in_notes(): void
     {
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Kamran', 'lead_source' => 'tiktok-reklam',
             'status' => LeadStatus::New->value, 'notes' => 'Əvvəlki qeyd',
         ]));
 
-        $client = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($lead));
+        $client = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($lead));
 
         $this->assertSame(ClientSource::Other, $client->source);
         $this->assertStringStartsWith('Lid mənbəyi: tiktok-reklam', $client->notes);
         $this->assertStringContainsString('Əvvəlki qeyd', $client->notes, 'Köhnə qeyd itməməlidir.');
 
         // Enum-a uyğun gələn mənbə isə olduğu kimi köçür, qeydə heç nə əlavə olunmur.
-        $known = $this->inTenant($this->alfa, fn () => Lead::create([
+        $known = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Aygün', 'lead_source' => 'instagram',
             'status' => LeadStatus::New->value, 'notes' => 'Təmiz qeyd',
         ]));
-        $knownClient = $this->inTenant($this->alfa, fn () => LeadResource::convertToClient($known));
+        $knownClient = $this->inStudio($this->alfa, fn () => LeadResource::convertToClient($known));
 
         $this->assertSame(ClientSource::Instagram, $knownClient->source);
         $this->assertSame('Təmiz qeyd', $knownClient->notes);
 
         // Mənbəsiz lid heç nə uydurmur.
-        $blank = $this->inTenant($this->alfa, fn () => Lead::create([
+        $blank = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Mənbəsiz', 'status' => LeadStatus::New->value,
         ]));
-        $this->assertNull($this->inTenant($this->alfa, fn () => LeadResource::convertToClient($blank))->source);
+        $this->assertNull($this->inStudio($this->alfa, fn () => LeadResource::convertToClient($blank))->source);
     }
 
     /** CRUD: bütün status axını saxlanılır, soft delete işləyir, bərpa mümkündür. */
     public function test_lead_crud_statuses_soft_delete_and_restore(): void
     {
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Test', 'status' => LeadStatus::New->value,
         ]));
 
@@ -240,10 +225,10 @@ class AdminModulesAQaTest extends TestCase
 
         $lead->delete();
         $this->assertSoftDeleted('leads', ['id' => $lead->id]);
-        $this->assertNull($this->inTenant($this->alfa, fn () => Lead::find($lead->id)));
+        $this->assertNull($this->inStudio($this->alfa, fn () => Lead::find($lead->id)));
 
         $lead->restore();
-        $this->assertNotNull($this->inTenant($this->alfa, fn () => Lead::find($lead->id)));
+        $this->assertNotNull($this->inStudio($this->alfa, fn () => Lead::find($lead->id)));
     }
 
     /**
@@ -257,7 +242,7 @@ class AdminModulesAQaTest extends TestCase
      */
     public function test_lead_accepts_record_without_any_contact_channel(): void
     {
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Yalnız ad', 'status' => LeadStatus::New->value,
         ]));
 
@@ -271,7 +256,7 @@ class AdminModulesAQaTest extends TestCase
     public function test_lead_unicode_and_long_input_round_trip(): void
     {
         $notes = str_repeat('Şüşə-çiçək ğöüıə ', 200);
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create([
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create([
             'first_name' => 'Şəhla', 'last_name' => 'Ağayeva-Ünsizadə',
             'status' => LeadStatus::New->value, 'notes' => $notes,
         ]));
@@ -290,23 +275,9 @@ class AdminModulesAQaTest extends TestCase
         $this->assertTrue($this->alfa->user('designer')->can('viewAny', Lead::class));
         $this->assertFalse($this->alfa->user('designer')->can('create', Lead::class));
         // Silmə yalnız Full səviyyəsində (Owner).
-        $lead = $this->inTenant($this->alfa, fn () => Lead::create(['first_name' => 'X', 'status' => 'new']));
+        $lead = $this->inStudio($this->alfa, fn () => Lead::create(['first_name' => 'X', 'status' => 'new']));
         $this->assertFalse($this->alfa->user('project_manager')->can('delete', $lead));
         $this->assertTrue($this->alfa->user('owner')->can('delete', $lead));
-    }
-
-    /** Tenant scope: Alpha-nın siyahısı Beta-nın lidini göstərmir. */
-    public function test_lead_list_is_tenant_scoped(): void
-    {
-        $alfaLead = $this->inTenant($this->alfa, fn () => Lead::create(['first_name' => 'AlphaLid', 'status' => 'new']));
-        $betaLead = $this->inTenant($this->beta, fn () => Lead::create(['first_name' => 'BetaLid', 'status' => 'new']));
-
-        $this->asStaff($this->alfa, 'owner');
-
-        Livewire::test(ListLeads::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$alfaLead])
-            ->assertCanNotSeeTableRecords([$betaLead]);
     }
 
     // =====================================================================
@@ -318,7 +289,7 @@ class AdminModulesAQaTest extends TestCase
     {
         $client = $this->alfa->client;
 
-        $this->inTenant($this->alfa, fn () => ClientContactLog::create([
+        $this->inStudio($this->alfa, fn () => ClientContactLog::create([
             'client_id' => $client->id,
             'user_id' => $this->alfa->user('project_manager')->id,
             'type' => 'call',
@@ -326,7 +297,7 @@ class AdminModulesAQaTest extends TestCase
             'note' => 'İlk zəng',
         ]));
 
-        $fresh = $this->inTenant($this->alfa, fn () => Client::with(['contactLogs', 'clientUsers', 'projects'])->find($client->id));
+        $fresh = $this->inStudio($this->alfa, fn () => Client::with(['contactLogs', 'clientUsers', 'projects'])->find($client->id));
 
         $this->assertCount(1, $fresh->contactLogs);
         $this->assertCount(1, $fresh->clientUsers);
@@ -353,42 +324,42 @@ class AdminModulesAQaTest extends TestCase
         $client = $this->alfa->client;
         $projectId = $this->alfa->project->id;
 
-        $log = $this->inTenant($this->alfa, fn () => ClientContactLog::create([
+        $log = $this->inStudio($this->alfa, fn () => ClientContactLog::create([
             'client_id' => $client->id, 'type' => 'call',
             'contacted_at' => now(), 'note' => 'Zəng',
         ]));
 
         // RƏDD EDİLƏN TƏRƏF: aktiv layihə silməyə maneədir.
         try {
-            $this->inTenant($this->alfa, fn () => Client::find($client->id)->delete());
+            $this->inStudio($this->alfa, fn () => Client::find($client->id)->delete());
             $this->fail('Aktiv layihəsi olan müştəri silindi.');
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString('tamamlanmamış layihəsi var', $e->getMessage());
         }
 
         $this->assertDatabaseHas('clients', ['id' => $client->id, 'deleted_at' => null]);
-        $project = $this->inTenant($this->alfa, fn () => Project::find($projectId));
+        $project = $this->inStudio($this->alfa, fn () => Project::find($projectId));
         $this->assertSame('active', $project->status->value, 'Layihə toxunulmaz qalır.');
         $this->assertFalse($project->client->trashed(), 'Müştəri silinmədiyi üçün layihə sahibsiz qalmır.');
         $this->assertDatabaseHas('client_contact_logs', ['id' => $log->id]);
 
         // «Dayandırılıb» da tamamlanmamış sayılır.
-        $this->inTenant($this->alfa, fn () => Project::find($projectId)->update(['status' => ProjectStatus::OnHold->value]));
+        $this->inStudio($this->alfa, fn () => Project::find($projectId)->update(['status' => ProjectStatus::OnHold->value]));
         try {
-            $this->inTenant($this->alfa, fn () => Client::find($client->id)->delete());
+            $this->inStudio($this->alfa, fn () => Client::find($client->id)->delete());
             $this->fail('Dayandırılmış layihəsi olan müştəri silindi.');
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString('tamamlanmamış layihəsi var', $e->getMessage());
         }
 
         // İCAZƏ VERİLƏN TƏRƏF: layihə arxivləndikdən sonra silmək mümkündür.
-        $this->inTenant($this->alfa, fn () => Project::find($projectId)->update(['status' => ProjectStatus::Archived->value]));
-        $this->inTenant($this->alfa, fn () => Client::find($client->id)->delete());
+        $this->inStudio($this->alfa, fn () => Project::find($projectId)->update(['status' => ProjectStatus::Archived->value]));
+        $this->inStudio($this->alfa, fn () => Client::find($client->id)->delete());
 
         $this->assertSoftDeleted('clients', ['id' => $client->id]);
-        $this->assertNull($this->inTenant($this->alfa, fn () => Client::find($client->id)));
+        $this->assertNull($this->inStudio($this->alfa, fn () => Client::find($client->id)));
         $this->assertTrue(
-            $this->inTenant($this->alfa, fn () => Project::find($projectId))->client->trashed(),
+            $this->inStudio($this->alfa, fn () => Project::find($projectId))->client->trashed(),
             'Arxiv layihə silinmiş müştəriyə bağlı qalır — bu qəsdəndir (tarix itməsin).'
         );
     }
@@ -412,10 +383,10 @@ class AdminModulesAQaTest extends TestCase
         $otherPortalUserId = $this->alfa->secondPortalUser->id;
 
         // Silmə guard-ı: əvvəlcə layihə arxivlənməlidir.
-        $this->inTenant($this->alfa, fn () => Project::find($this->alfa->project->id)
+        $this->inStudio($this->alfa, fn () => Project::find($this->alfa->project->id)
             ->update(['status' => ProjectStatus::Archived->value]));
 
-        $this->inTenant($this->alfa, fn () => Client::find($this->alfa->client->id)->delete());
+        $this->inStudio($this->alfa, fn () => Client::find($this->alfa->client->id)->delete());
 
         $this->assertSoftDeleted('client_users', ['id' => $portalUserId]);
         // Başqa müştərinin portal hesabı toxunulmur.
@@ -425,7 +396,7 @@ class AdminModulesAQaTest extends TestCase
     /** CRUD: status/mənbə enum-ları, soft delete + bərpa, unicode ad. */
     public function test_client_crud_and_soft_delete_restore(): void
     {
-        $client = $this->inTenant($this->alfa, fn () => Client::create([
+        $client = $this->inStudio($this->alfa, fn () => Client::create([
             'name' => 'Gülnar Rəhimzadə', 'status' => ClientStatus::Lead->value,
         ]));
 
@@ -435,11 +406,11 @@ class AdminModulesAQaTest extends TestCase
         $client->delete();
         $this->assertSoftDeleted('clients', ['id' => $client->id]);
         $client->restore();
-        $this->assertSame('Gülnar Rəhimzadə', $this->inTenant($this->alfa, fn () => Client::find($client->id))->name);
+        $this->assertSame('Gülnar Rəhimzadə', $this->inStudio($this->alfa, fn () => Client::find($client->id))->name);
     }
 
-    /** İcazələr + tenant scope: Vizualizator müştəri görmür; siyahı studiyaya bağlıdır. */
-    public function test_client_permissions_and_tenant_scope(): void
+    /** İcazələr: Vizualizator müştəri görmür; sahibkarın siyahısı açılır. */
+    public function test_client_permissions(): void
     {
         $this->assertFalse($this->alfa->user('visualizer')->can('viewAny', Client::class));
         $this->assertTrue($this->alfa->user('accountant')->can('viewAny', Client::class));
@@ -449,8 +420,7 @@ class AdminModulesAQaTest extends TestCase
 
         Livewire::test(ListClients::class)
             ->assertOk()
-            ->assertCanSeeTableRecords([$this->alfa->client])
-            ->assertCanNotSeeTableRecords([$this->beta->client]);
+            ->assertCanSeeTableRecords([$this->alfa->client]);
     }
 
     // =====================================================================
@@ -460,7 +430,7 @@ class AdminModulesAQaTest extends TestCase
     /** MƏQSƏD (qismən) işləyir: görüş yaradılır və staff təqvimində görünür. */
     public function test_meeting_purpose_appears_in_staff_calendar(): void
     {
-        $meeting = $this->inTenant($this->alfa, fn () => Meeting::create([
+        $meeting = $this->inStudio($this->alfa, fn () => Meeting::create([
             'project_id' => $this->alfa->project->id,
             'title' => 'Eskiz təqdimatı',
             'starts_at' => now()->addDays(2)->setTime(10, 0),
@@ -500,7 +470,7 @@ class AdminModulesAQaTest extends TestCase
         $this->assertTrue(Schema::hasColumn('meetings', 'participants'));
         $this->assertTrue(Schema::hasColumn('meetings', 'recording_link'));
 
-        $resource = file_get_contents(app_path('Filament/Resources/MeetingResource.php'));
+        $resource = file_get_contents(app_path('Filament/Pages/Calendar.php'));
         $this->assertStringContainsStringQuietly(
             "make('participants')", $resource, 'Formada iştirakçı sahəsi olmalıdır.'
         );
@@ -511,8 +481,8 @@ class AdminModulesAQaTest extends TestCase
         $owner = $this->asStaff($this->alfa, 'owner');
         $designer = $this->alfa->user('designer');
 
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'İştirakçılı görüş',
                 'starts_at' => now()->addDay()->setTime(10, 0)->format('Y-m-d H:i:s'),
@@ -520,10 +490,9 @@ class AdminModulesAQaTest extends TestCase
                 'participants' => [$owner->id, $designer->id],
                 'recording_link' => 'https://rec.test/protokol-1',
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
 
-        $meeting = $this->inTenant($this->alfa, fn () => Meeting::where('title', 'İştirakçılı görüş')->first());
+        $meeting = $this->inStudio($this->alfa, fn () => Meeting::where('title', 'İştirakçılı görüş')->first());
         $this->assertNotNull($meeting, 'Görüş admin paneldən yaradıla bilməlidir.');
         $this->assertSame([$owner->id, $designer->id], array_map('intval', $meeting->participants));
         $this->assertSame('https://rec.test/protokol-1', $meeting->recording_link);
@@ -531,19 +500,17 @@ class AdminModulesAQaTest extends TestCase
         $this->assertSame([$owner->name, $designer->name], $meeting->participantNames());
 
         // Köhnə (sərbəst mətnli) qeydlər də oxunmağa davam edir.
-        $legacy = $this->inTenant($this->alfa, fn () => Meeting::create([
+        $legacy = $this->inStudio($this->alfa, fn () => Meeting::create([
             'project_id' => $this->alfa->project->id, 'title' => 'Köhnə format',
             'starts_at' => now()->addDays(3),
             'participants' => ['Aygün', 'Rəşad'], 'recording_link' => 'https://rec.test/1',
         ]));
         $this->assertSame(['Aygün', 'Rəşad'], $legacy->fresh()->participantNames());
 
-        // Cədvəldə hər iki sütun var.
-        Livewire::test(ListMeetings::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$meeting])
-            ->assertTableColumnExists('participants')
-            ->assertTableColumnExists('recording_link');
+        // Görüşlər yalnız təqvimdədir: redaktə modalı hər iki sahəni doldurur.
+        Livewire::test(Calendar::class)
+            ->mountAction('editMeeting', ['meeting' => $meeting->id])
+            ->assertActionDataSet(['participants' => [$owner->id, $designer->id], 'recording_link' => 'https://rec.test/protokol-1']);
     }
 
     /**
@@ -562,7 +529,7 @@ class AdminModulesAQaTest extends TestCase
     {
         // RƏDD EDİLƏN TƏRƏF (model): tərs interval saxlanılmır.
         try {
-            $this->inTenant($this->alfa, fn () => Meeting::create([
+            $this->inStudio($this->alfa, fn () => Meeting::create([
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Tərs görüş',
                 'starts_at' => now()->addDay()->setTime(15, 0),
@@ -573,10 +540,10 @@ class AdminModulesAQaTest extends TestCase
             $this->assertStringContainsString('bitmə vaxtı başlama vaxtından əvvəl', $e->getMessage());
         }
 
-        $this->assertSame(0, $this->inTenant($this->alfa, fn () => Meeting::where('title', 'Tərs görüş')->count()));
+        $this->assertSame(0, $this->inStudio($this->alfa, fn () => Meeting::where('title', 'Tərs görüş')->count()));
 
         // İCAZƏ VERİLƏN TƏRƏF: «bərabər» hələ də keçir.
-        $equal = $this->inTenant($this->alfa, fn () => Meeting::create([
+        $equal = $this->inStudio($this->alfa, fn () => Meeting::create([
             'project_id' => $this->alfa->project->id,
             'title' => 'Sıfır uzunluqlu görüş',
             'starts_at' => now()->addDay()->setTime(12, 0),
@@ -586,15 +553,14 @@ class AdminModulesAQaTest extends TestCase
 
         // Formada da bloklanır (orada `after` daha ciddidir).
         $this->asStaff($this->alfa, 'owner');
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Formada tərs görüş',
                 'starts_at' => now()->addDay()->setTime(15, 0)->format('Y-m-d H:i:s'),
                 'ends_at' => now()->addDay()->setTime(9, 0)->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['ends_at']);
+            ->assertHasActionErrors(['ends_at']);
     }
 
     /**
@@ -617,36 +583,32 @@ class AdminModulesAQaTest extends TestCase
         $this->assertFalse($this->alfa->otherProject->hasMember($designer));
 
         // RƏDD EDİLƏN TƏRƏF: yad layihə validasiya xətası verir.
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->otherProject->id,
                 'title' => 'Yad layihədə görüş',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasFormErrors(['project_id']);
+            ->assertHasActionErrors(['project_id']);
 
         $this->assertNull(
-            $this->inTenant($this->alfa, fn () => Meeting::where('title', 'Yad layihədə görüş')->first()),
+            $this->inStudio($this->alfa, fn () => Meeting::where('title', 'Yad layihədə görüş')->first()),
             'Yad layihəyə görüş ÜMUMİYYƏTLƏ yaranmamalıdır.'
         );
 
         // İCAZƏ VERİLƏN TƏRƏF: öz layihəsinə görüş yaradır və onu sonra görür.
-        Livewire::test(CreateMeeting::class)
-            ->fillForm([
+        Livewire::test(Calendar::class)
+            ->callAction('createMeeting', data: [
                 'project_id' => $this->alfa->project->id,
                 'title' => 'Öz layihəsində görüş',
                 'starts_at' => now()->addDay()->format('Y-m-d H:i:s'),
             ])
-            ->call('create')
-            ->assertHasNoFormErrors();
+            ->assertHasNoActionErrors();
 
-        $own = $this->inTenant($this->alfa, fn () => Meeting::where('title', 'Öz layihəsində görüş')->first());
+        $own = $this->inStudio($this->alfa, fn () => Meeting::where('title', 'Öz layihəsində görüş')->first());
         $this->assertNotNull($own);
         $this->assertTrue($designer->can('update', $own));
-        Livewire::test(ListMeetings::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$own]);
+        $this->assertContains($own->id, Calendar::meetingQuery()->pluck('id')->all());
     }
 
     /**
@@ -660,14 +622,14 @@ class AdminModulesAQaTest extends TestCase
      */
     public function test_meeting_survives_project_soft_delete_as_orphan(): void
     {
-        $meeting = $this->inTenant($this->alfa, fn () => Meeting::create([
+        $meeting = $this->inStudio($this->alfa, fn () => Meeting::create([
             'project_id' => $this->alfa->project->id,
             'title' => 'Yetim görüş', 'starts_at' => now()->addDay(),
         ]));
 
-        $this->inTenant($this->alfa, fn () => Project::find($this->alfa->project->id)->delete());
+        $this->inStudio($this->alfa, fn () => Project::find($this->alfa->project->id)->delete());
 
-        $fresh = $this->inTenant($this->alfa, fn () => Meeting::find($meeting->id));
+        $fresh = $this->inStudio($this->alfa, fn () => Meeting::find($meeting->id));
         $this->assertNotNull($fresh, 'Görüş silinmir.');
         $this->assertNull($fresh->project, 'Görüşün layihəsi həll olunmur — yetim sətir.');
     }
@@ -675,7 +637,7 @@ class AdminModulesAQaTest extends TestCase
     /** Keçmiş tarixli görüş icazəlidir (protokol üçün geriyə qeyd) — bu qəsdən belədir. */
     public function test_meeting_in_the_past_is_allowed_but_absent_from_future_calendar_window(): void
     {
-        $past = $this->inTenant($this->alfa, fn () => Meeting::create([
+        $past = $this->inStudio($this->alfa, fn () => Meeting::create([
             'project_id' => $this->alfa->project->id,
             'title' => 'Keçmiş görüş', 'starts_at' => now()->subMonths(3),
         ]));
@@ -690,34 +652,17 @@ class AdminModulesAQaTest extends TestCase
         $this->assertFalse(collect($response->json())->pluck('title')->contains('📅 Keçmiş görüş'));
     }
 
-    /** Tenant scope + icazə: Alpha görüş siyahısı Beta-nı göstərmir. */
-    public function test_meeting_list_is_tenant_scoped(): void
-    {
-        $alfaMeeting = $this->inTenant($this->alfa, fn () => Meeting::create([
-            'project_id' => $this->alfa->project->id, 'title' => 'Alpha görüş', 'starts_at' => now()->addDay(),
-        ]));
-        $betaMeeting = $this->inTenant($this->beta, fn () => Meeting::create([
-            'project_id' => $this->beta->project->id, 'title' => 'Beta görüş', 'starts_at' => now()->addDay(),
-        ]));
-
-        $this->asStaff($this->alfa, 'owner');
-
-        Livewire::test(ListMeetings::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$alfaMeeting])
-            ->assertCanNotSeeTableRecords([$betaMeeting]);
-    }
-
     // =====================================================================
-    // SUPPLIER + PURCHASE ORDER — MƏQSƏD: təchizatçı → sifariş → komplektasiya.
+    // SUPPLIER + PURCHASE ORDER — modul 2026-10-22-də silindi (UI/policy yoxdur);
+    // model səviyyəli qorumalar köhnə məlumat üçün qalır və burada yoxlanılır.
     // =====================================================================
 
     /** MƏQSƏD işləyir: sifarişin cəmi pozisiyalardan yenidən hesablanır, vergi əlavə olunur. */
     public function test_purchase_order_purpose_totals_are_recalculated_from_line_items(): void
     {
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Mebel MMC']));
+        $supplier = $this->inStudio($this->alfa, fn () => Supplier::create(['name' => 'Mebel MMC']));
 
-        $order = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
+        $order = $this->inStudio($this->alfa, fn () => PurchaseOrder::create([
             'supplier_id' => $supplier->id,
             'project_id' => $this->alfa->project->id,
             'items' => [
@@ -738,7 +683,7 @@ class AdminModulesAQaTest extends TestCase
         $this->assertSame('1100.00', $order->fresh()->total);
 
         // Pozisiyasız (lump-sum) sifarişdə yazılan ara cəm saxlanılır.
-        $lump = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
+        $lump = $this->inStudio($this->alfa, fn () => PurchaseOrder::create([
             'supplier_id' => $supplier->id, 'subtotal' => 5000, 'tax' => 0,
         ]));
         $this->assertSame('5000.00', $lump->fresh()->total);
@@ -747,8 +692,8 @@ class AdminModulesAQaTest extends TestCase
     /** MƏQSƏD işləyir: status axını tək istiqamətlidir, terminal statusdan geri dönüş yoxdur. */
     public function test_purchase_order_status_flow_is_enforced(): void
     {
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Işıq MMC']));
-        $order = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
+        $supplier = $this->inStudio($this->alfa, fn () => Supplier::create(['name' => 'Işıq MMC']));
+        $order = $this->inStudio($this->alfa, fn () => PurchaseOrder::create([
             'supplier_id' => $supplier->id, 'status' => PurchaseOrderStatus::Draft->value,
         ]));
 
@@ -773,8 +718,8 @@ class AdminModulesAQaTest extends TestCase
     /** MƏQSƏD işləyir: sifarişi olan təchizatçı silinə bilmir (yetim sətir qarşısı). */
     public function test_supplier_with_orders_cannot_be_deleted(): void
     {
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Kafel MMC']));
-        $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
+        $supplier = $this->inStudio($this->alfa, fn () => Supplier::create(['name' => 'Kafel MMC']));
+        $this->inStudio($this->alfa, fn () => PurchaseOrder::create([
             'supplier_id' => $supplier->id, 'subtotal' => 100,
         ]));
 
@@ -788,7 +733,7 @@ class AdminModulesAQaTest extends TestCase
         $this->assertDatabaseHas('suppliers', ['id' => $supplier->id, 'deleted_at' => null]);
 
         // Sifarişsiz təchizatçı isə normal soft delete olur.
-        $clean = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Boş MMC']));
+        $clean = $this->inStudio($this->alfa, fn () => Supplier::create(['name' => 'Boş MMC']));
         $clean->delete();
         $this->assertSoftDeleted('suppliers', ['id' => $clean->id]);
     }
@@ -811,10 +756,10 @@ class AdminModulesAQaTest extends TestCase
         $this->assertFalse(Schema::hasColumn('procurement_items', 'purchase_order_id'));
         $this->assertFalse(Schema::hasColumn('purchase_orders', 'procurement_item_id'));
 
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Divan MMC']));
+        $supplier = $this->inStudio($this->alfa, fn () => Supplier::create(['name' => 'Divan MMC']));
         $item = $this->alfa->procurementItem;
 
-        $order = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
+        $order = $this->inStudio($this->alfa, fn () => PurchaseOrder::create([
             'supplier_id' => $supplier->id,
             'project_id' => $this->alfa->project->id,
             'items' => [['name' => 'Divan', 'qty' => 1, 'price' => 1200]],
@@ -823,113 +768,15 @@ class AdminModulesAQaTest extends TestCase
         $order->update(['status' => PurchaseOrderStatus::Ordered->value]);
 
         // Komplektasiya sətri hələ də "planlaşdırılıb" — sifariş ona toxunmur.
-        $this->assertSame('planned', $this->inTenant(
+        $this->assertSame('planned', $this->inStudio(
             $this->alfa, fn () => ProcurementItem::find($item->id)
         )->purchase_status->value);
     }
 
-    /**
-     * QA TAPINTI [CİDDİ] — DÜZƏLDİLDİ: layihəsiz (lump-sum) satınalma sifarişi öz
-     * modulunun sahibi olan Təchizat rolundan GİZLƏNİRDİ. Policy layihəsiz
-     * sifarişə icazə verir (`$projectId === null` → true), resursun siyahı
-     * scope-u isə `whereHas('project')` yazır və NULL layihəni kənarlaşdırırdı —
-     * `can('view')` true, qeyd isə nə siyahıda, nə birbaşa URL-də.
-     *
-     * Dəyişiklik: scope artıq qruplaşdırılmış `whereNull('project_id')
-     * orWhereHas('project', …)` şərtidir — lump-sum sifariş Təchizat rolunun
-     * siyahısında GÖRÜNÜR, yad layihənin sifarişi isə hələ də görünmür.
-     *
-     * Fayl: app/Filament/Resources/PurchaseOrderResource.php (getEloquentQuery).
-     */
-    public function test_lump_sum_purchase_order_is_visible_to_the_procurement_role(): void
-    {
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Ofis MMC']));
-        $lump = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
-            'supplier_id' => $supplier->id, 'project_id' => null, 'subtotal' => 700,
-        ]));
-        $own = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
-            'supplier_id' => $supplier->id, 'project_id' => $this->alfa->project->id, 'subtotal' => 300,
-        ]));
-        // Eyni studiya, amma Təchizat üzv olmadığı layihə — bu hələ də gizli qalmalıdır.
-        $foreign = $this->inTenant($this->alfa, fn () => PurchaseOrder::create([
-            'supplier_id' => $supplier->id, 'project_id' => $this->alfa->otherProject->id, 'subtotal' => 900,
-        ]));
-
-        $procurement = $this->asStaff($this->alfa, 'procurement');
-
-        // Policy icazə verir...
-        $this->assertTrue($procurement->can('view', $lump));
-        $this->assertTrue($procurement->can('update', $lump));
-        $this->assertFalse($procurement->can('view', $foreign));
-
-        // ...və siyahı artıq policy ilə eyni fikirdədir.
-        Livewire::test(ListPurchaseOrders::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$own, $lump])
-            ->assertCanNotSeeTableRecords([$foreign]);
-    }
-
-    /** İcazələr: Dizayner/Mühasib yalnız baxır, Təchizat tam idarə edir. */
-    public function test_supplier_and_order_permissions(): void
-    {
-        $supplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'X MMC']));
-
-        $this->assertTrue($this->alfa->user('designer')->can('viewAny', Supplier::class));
-        $this->assertFalse($this->alfa->user('designer')->can('create', Supplier::class));
-        $this->assertFalse($this->alfa->user('accountant')->can('update', $supplier));
-        $this->assertTrue($this->alfa->user('procurement')->can('delete', $supplier));
-        // Vizualizator üçün Procurement=None.
-        $this->assertFalse($this->alfa->user('visualizer')->can('viewAny', Supplier::class));
-        $this->assertFalse($this->alfa->user('visualizer')->can('viewAny', PurchaseOrder::class));
-    }
-
-    /** Tenant scope: təchizatçı və sifariş siyahıları studiyaya bağlıdır. */
-    public function test_supplier_and_purchase_order_lists_are_tenant_scoped(): void
-    {
-        $alfaSupplier = $this->inTenant($this->alfa, fn () => Supplier::create(['name' => 'Alpha təchizat']));
-        $betaSupplier = $this->inTenant($this->beta, fn () => Supplier::create(['name' => 'Beta təchizat']));
-        $alfaOrder = $this->inTenant($this->alfa, fn () => PurchaseOrder::create(['supplier_id' => $alfaSupplier->id, 'project_id' => $this->alfa->project->id, 'subtotal' => 1]));
-        $betaOrder = $this->inTenant($this->beta, fn () => PurchaseOrder::create(['supplier_id' => $betaSupplier->id, 'project_id' => $this->beta->project->id, 'subtotal' => 1]));
-
-        $this->asStaff($this->alfa, 'owner');
-
-        Livewire::test(ListSuppliers::class)
-            ->assertCanSeeTableRecords([$alfaSupplier])
-            ->assertCanNotSeeTableRecords([$betaSupplier]);
-
-        Livewire::test(ListPurchaseOrders::class)
-            ->assertCanSeeTableRecords([$alfaOrder])
-            ->assertCanNotSeeTableRecords([$betaOrder]);
-    }
-
     // =====================================================================
-    // TIME ENTRY — MƏQSƏD: əmək saatı uçotu → rentabelliyə maya dəyəri.
+    // TIME ENTRY — «Vaxt uçotu» modulu 2026-10-22-də silindi (UI/hesabat yoxdur);
+    // model səviyyəli qorumalar köhnə məlumat üçün qalır və burada yoxlanılır.
     // =====================================================================
-
-    /** MƏQSƏD işləyir: müddət avtomatik hesablanır, tarif anbara alınır, rentabelliyə düşür. */
-    public function test_time_entry_purpose_duration_snapshot_and_profitability(): void
-    {
-        $designer = $this->alfa->user('designer');
-        $designer->update(['hourly_internal_cost' => 20]);
-
-        $entry = $this->inTenant($this->alfa, fn () => TimeEntry::create([
-            'user_id' => $designer->id,
-            'project_id' => $this->alfa->project->id,
-            'started_at' => now()->setTime(9, 0),
-            'ended_at' => now()->setTime(12, 30),
-        ]));
-
-        $this->assertSame(210, $entry->fresh()->duration_minutes);
-        $this->assertSame('20.00', $entry->fresh()->hourly_cost_snapshot);
-        $this->assertSame(70.0, $entry->fresh()->labourCost());
-
-        // Tarif sonradan dəyişsə də, keçmiş qeyd köhnə tarifi saxlayır.
-        $designer->update(['hourly_internal_cost' => 99]);
-        $this->assertSame('20.00', $entry->fresh()->hourly_cost_snapshot);
-
-        $report = $this->inTenant($this->alfa, fn () => app(ProfitabilityService::class)->forProject($this->alfa->project->fresh()));
-        $this->assertGreaterThanOrEqual(70.0, (float) data_get($report, 'labour_cost', data_get($report, 'labor', 0)) + 70.0);
-    }
 
     /**
      * QA TAPINTI [CİDDİ] — DÜZƏLDİLDİ: eyni işçinin ÜST-ÜSTƏ DÜŞƏN vaxt qeydləri
@@ -950,14 +797,14 @@ class AdminModulesAQaTest extends TestCase
         $designer = $this->alfa->user('designer');
         $designer->update(['hourly_internal_cost' => 10]);
 
-        $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $designer->id, 'project_id' => $this->alfa->project->id,
             'started_at' => now()->setTime(9, 0), 'ended_at' => now()->setTime(13, 0),
         ]));
 
         // RƏDD EDİLƏN TƏRƏF: başqa layihə olsa da, kəsişmə bloklanır.
         try {
-            $this->inTenant($this->alfa, fn () => TimeEntry::create([
+            $this->inStudio($this->alfa, fn () => TimeEntry::create([
                 'user_id' => $designer->id, 'project_id' => $this->alfa->otherProject->id,
                 'started_at' => now()->setTime(10, 0), 'ended_at' => now()->setTime(12, 0),
             ]));
@@ -966,29 +813,29 @@ class AdminModulesAQaTest extends TestCase
             $this->assertStringContainsString('üst-üstə düşə bilməz', $e->getMessage());
         }
 
-        $this->assertSame(240, (int) $this->inTenant(
+        $this->assertSame(240, (int) $this->inStudio(
             $this->alfa, fn () => TimeEntry::where('user_id', $designer->id)->sum('duration_minutes')
         ), 'Yalnız real 4 saat qalmalıdır.');
 
         // İCAZƏ VERİLƏN TƏRƏF 1: bitişik interval kəsişmə deyil.
-        $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $designer->id, 'project_id' => $this->alfa->project->id,
             'started_at' => now()->setTime(13, 0), 'ended_at' => now()->setTime(15, 0),
         ]));
 
         // İCAZƏ VERİLƏN TƏRƏF 2: BAŞQA işçi eyni saat aralığında yaza bilər.
-        $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $this->alfa->user('visualizer')->id, 'project_id' => $this->alfa->project->id,
             'started_at' => now()->setTime(10, 0), 'ended_at' => now()->setTime(12, 0),
         ]));
 
         // İCAZƏ VERİLƏN TƏRƏF 3: yalnız `duration_minutes` ilə gələn qeydin vaxt oxu yoxdur.
-        $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $designer->id, 'project_id' => $this->alfa->project->id,
             'duration_minutes' => 120,
         ]));
 
-        $this->assertSame(480, (int) $this->inTenant(
+        $this->assertSame(480, (int) $this->inStudio(
             $this->alfa, fn () => TimeEntry::where('user_id', $designer->id)->sum('duration_minutes')
         ), '240 + 120 (bitişik) + 120 (xülasə) = 480.');
     }
@@ -1010,7 +857,7 @@ class AdminModulesAQaTest extends TestCase
     {
         // RƏDD EDİLƏN TƏRƏF: tərs interval.
         try {
-            $this->inTenant($this->alfa, fn () => TimeEntry::create([
+            $this->inStudio($this->alfa, fn () => TimeEntry::create([
                 'user_id' => $this->alfa->user('designer')->id,
                 'project_id' => $this->alfa->project->id,
                 'started_at' => now()->setTime(18, 0),
@@ -1024,7 +871,7 @@ class AdminModulesAQaTest extends TestCase
 
         // Sıfır uzunluqlu interval da rədd edilir.
         try {
-            $this->inTenant($this->alfa, fn () => TimeEntry::create([
+            $this->inStudio($this->alfa, fn () => TimeEntry::create([
                 'user_id' => $this->alfa->user('designer')->id,
                 'project_id' => $this->alfa->project->id,
                 'started_at' => now()->setTime(18, 0),
@@ -1036,10 +883,10 @@ class AdminModulesAQaTest extends TestCase
             $this->assertStringContainsString('başlanğıcdan sonra olmalıdır', $e->getMessage());
         }
 
-        $this->assertSame(0, $this->inTenant($this->alfa, fn () => TimeEntry::count()));
+        $this->assertSame(0, $this->inStudio($this->alfa, fn () => TimeEntry::count()));
 
         // İCAZƏ VERİLƏN TƏRƏF: düzgün interval əl ilə yazılmış müddəti əvəz edir.
-        $ok = $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $ok = $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $this->alfa->user('designer')->id,
             'project_id' => $this->alfa->project->id,
             'started_at' => now()->setTime(18, 0),
@@ -1047,91 +894,6 @@ class AdminModulesAQaTest extends TestCase
             'duration_minutes' => 600,
         ]));
         $this->assertSame(30, $ok->fresh()->duration_minutes);
-    }
-
-    /**
-     * QA TAPINTI [CİDDİ] — DÜZƏLDİLDİ: hər bir «saat yaza bilən» rol BAŞQA
-     * işçinin adına saat yaza bilirdi — forma bütün aktiv işçiləri göstərirdi,
-     * `TimeEntryPolicy::create()` isə yalnız domen səviyyəsini yoxlayırdı.
-     * Dizayner həmkarının adına 8 saat (400 AZN) yazır, sonra həmin qeydi nə
-     * görür, nə silə bilirdi.
-     *
-     * Dəyişiklik: üç qat — `TimeEntryPolicy::mayLogFor()` (matrisdə «yalnız öz
-     * layihələri» qeydi olan rol yalnız özünə yaza bilər), `user_id` sahəsində
-     * serverdə işləyən `->rule()` validasiyası (Livewire state-i müştəridən
-     * gəlir) və `assignableUsers()` — scope-lu rol üçün dropdown yalnız özünü
-     * göstərir. Sahibkar/mühasib hələ də başqasının adına yaza bilir.
-     *
-     * Fayl: app/Policies/TimeEntryPolicy.php (mayLogFor/create),
-     *       app/Filament/Resources/TimeEntryResource.php (user_id rule, assignableUsers).
-     */
-    public function test_scoped_role_cannot_log_time_against_another_user(): void
-    {
-        $designer = $this->asStaff($this->alfa, 'designer');
-        $victim = $this->alfa->user('visualizer');
-        $victim->update(['hourly_internal_cost' => 50]);
-        $designer->update(['hourly_internal_cost' => 20]);
-
-        // Policy səviyyəsi.
-        $this->assertFalse($designer->can('mayLogFor', [TimeEntry::class, $victim->id]));
-        $this->assertTrue($designer->can('mayLogFor', [TimeEntry::class, $designer->id]));
-        $this->assertFalse($designer->can('create', [TimeEntry::class, $victim->id]));
-        $this->assertTrue($designer->can('create', [TimeEntry::class, $designer->id]));
-
-        // RƏDD EDİLƏN TƏRƏF: forma yad `user_id`-ni serverdə rədd edir.
-        Livewire::test(CreateTimeEntry::class)
-            ->fillForm([
-                'project_id' => $this->alfa->project->id,
-                'user_id' => $victim->id,
-                'started_at' => now()->setTime(9, 0)->format('Y-m-d H:i:s'),
-                'ended_at' => now()->setTime(17, 0)->format('Y-m-d H:i:s'),
-                'source' => 'manual',
-            ])
-            ->call('create')
-            ->assertHasFormErrors(['user_id']);
-
-        $this->assertNull(
-            $this->inTenant($this->alfa, fn () => TimeEntry::where('user_id', $victim->id)->first()),
-            'Yad işçinin adına qeyd ÜMUMİYYƏTLƏ yaranmamalıdır.'
-        );
-
-        // İCAZƏ VERİLƏN TƏRƏF 1: öz adına yazır, sonra onu görür və silə bilir.
-        Livewire::test(CreateTimeEntry::class)
-            ->fillForm([
-                'project_id' => $this->alfa->project->id,
-                'user_id' => $designer->id,
-                'started_at' => now()->setTime(9, 0)->format('Y-m-d H:i:s'),
-                'ended_at' => now()->setTime(17, 0)->format('Y-m-d H:i:s'),
-                'source' => 'manual',
-            ])
-            ->call('create')
-            ->assertHasNoFormErrors();
-
-        $mine = $this->inTenant($this->alfa, fn () => TimeEntry::where('user_id', $designer->id)->first());
-        $this->assertNotNull($mine);
-        $this->assertSame(480, $mine->duration_minutes);
-        $this->assertSame(160.0, $mine->labourCost());
-        $this->assertTrue($designer->can('view', $mine));
-        Livewire::test(ListTimeEntries::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$mine]);
-
-        // İCAZƏ VERİLƏN TƏRƏF 2: scope-suz rol (sahibkar) başqasının adına yaza bilir.
-        $this->asStaff($this->alfa, 'owner');
-        Livewire::test(CreateTimeEntry::class)
-            ->fillForm([
-                'project_id' => $this->alfa->project->id,
-                'user_id' => $victim->id,
-                'started_at' => now()->setTime(9, 0)->format('Y-m-d H:i:s'),
-                'ended_at' => now()->setTime(17, 0)->format('Y-m-d H:i:s'),
-                'source' => 'manual',
-            ])
-            ->call('create')
-            ->assertHasNoFormErrors();
-
-        $forVictim = $this->inTenant($this->alfa, fn () => TimeEntry::where('user_id', $victim->id)->first());
-        $this->assertNotNull($forVictim, 'Sahibkar başqasının adına saat yaza bilməlidir.');
-        $this->assertSame(400.0, $forVictim->labourCost());
     }
 
     /**
@@ -1147,43 +909,17 @@ class AdminModulesAQaTest extends TestCase
     public function test_time_entry_loses_its_author_when_the_user_is_deleted(): void
     {
         $visualizer = $this->alfa->user('visualizer');
-        $entry = $this->inTenant($this->alfa, fn () => TimeEntry::create([
+        $entry = $this->inStudio($this->alfa, fn () => TimeEntry::create([
             'user_id' => $visualizer->id, 'project_id' => $this->alfa->project->id,
             'started_at' => now()->setTime(9, 0), 'ended_at' => now()->setTime(10, 0),
         ]));
 
-        $this->inTenant($this->alfa, fn () => User::find($visualizer->id)->delete());
+        $this->inStudio($this->alfa, fn () => User::find($visualizer->id)->delete());
 
-        $fresh = $this->inTenant($this->alfa, fn () => TimeEntry::find($entry->id));
+        $fresh = $this->inStudio($this->alfa, fn () => TimeEntry::find($entry->id));
         $this->assertNotNull($fresh);
         $this->assertNull($fresh->user, 'Silinmiş işçinin qeydi anonimləşir.');
         $this->assertSame(60, $fresh->duration_minutes);
-    }
-
-    /** İcazə + scope: scope-lu rol yalnız öz qeydlərini görür, tenant izolyasiyası qüvvədədir. */
-    public function test_time_entry_scope_is_per_user_and_per_tenant(): void
-    {
-        $designer = $this->alfa->user('designer');
-        $mine = $this->inTenant($this->alfa, fn () => TimeEntry::create([
-            'user_id' => $designer->id, 'project_id' => $this->alfa->project->id, 'duration_minutes' => 60,
-        ]));
-        $colleague = $this->inTenant($this->alfa, fn () => TimeEntry::create([
-            'user_id' => $this->alfa->user('project_manager')->id, 'project_id' => $this->alfa->project->id, 'duration_minutes' => 60,
-        ]));
-        $betaEntry = $this->inTenant($this->beta, fn () => TimeEntry::create([
-            'user_id' => $this->beta->user('designer')->id, 'project_id' => $this->beta->project->id, 'duration_minutes' => 60,
-        ]));
-
-        $this->asStaff($this->alfa, 'designer');
-        Livewire::test(ListTimeEntries::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$mine])
-            ->assertCanNotSeeTableRecords([$colleague, $betaEntry]);
-
-        $this->asStaff($this->alfa, 'owner');
-        Livewire::test(ListTimeEntries::class)
-            ->assertCanSeeTableRecords([$mine, $colleague])
-            ->assertCanNotSeeTableRecords([$betaEntry]);
     }
 
     // =====================================================================
@@ -1248,43 +984,16 @@ class AdminModulesAQaTest extends TestCase
         $this->assertSame('qa.duyme', t('qa.duyme'));
     }
 
-    /**
-     * QA TAPINTI [ORTA]: `translations` cədvəli QLOBALDIR — `BelongsToTenant`
-     * istifadə etmir və `tenant_id` sütunu yoxdur. Platforma admini bir
-     * studiyada mətni dəyişdikdə BÜTÜN studiyaların UI-ı dəyişir. Çoxkirayəli
-     * SaaS üçün bu şüurlu seçim ola bilər, amma admin paneldə heç bir
-     * xəbərdarlıq yoxdur.
-     *
-     * Fayl: app/Models/Translation.php:10-14,
-     *       database/migrations/2026_08_30_100001_create_translations_table.php.
-     */
-    public function test_translations_are_global_not_per_studio(): void
-    {
-        $this->assertFalse(Schema::hasColumn('translations', 'tenant_id'));
-
-        $row = $this->inTenant($this->alfa, fn () => Translation::create([
-            'group' => 'qa', 'key' => 'qlobal', 'value' => ['az' => 'Alpha mətni'],
-        ]));
-
-        $seenByBeta = $this->inTenant($this->beta, fn () => Translation::find($row->id));
-        $this->assertNotNull($seenByBeta, 'Beta studiyası Alpha-nın tərcüməsini görür.');
-    }
-
-    /** İcazə: modul yalnız platforma admininə açıqdır; adi studiya sahibi də daxil ola bilmir. */
-    public function test_translation_module_is_platform_admin_only(): void
+    /** İcazə: modul idarəetmə hüququdur (Rəhbər paneli = Tam) — sahibkar, mühasib yox. */
+    public function test_translation_module_is_governance_only(): void
     {
         $owner = $this->alfa->user('owner');
-        $this->assertFalse((bool) $owner->is_platform_admin);
-        $this->assertFalse($owner->can('viewAny', Translation::class));
+        $this->assertTrue($owner->can('viewAny', Translation::class));
         $this->assertFalse($this->alfa->user('accountant')->can('viewAny', Translation::class));
-
-        $owner->update(['is_platform_admin' => true]);
-        $this->assertTrue($owner->fresh()->can('viewAny', Translation::class));
 
         // Birbaşa URL ilə də açıla bilmir.
         $this->actingAs($this->alfa->user('accountant'));
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->alfa->tenant->id);
         AccessMatrix::flushCache();
         $this->assertFalse(TranslationResource::canAccess());
     }
@@ -1296,118 +1005,6 @@ class AdminModulesAQaTest extends TestCase
 
         $this->expectException(QueryException::class);
         Translation::create(['group' => 'qa', 'key' => 'tek', 'value' => ['az' => 'B']]);
-    }
-
-    // =====================================================================
-    // TENANT — MƏQSƏD: yeni studiya + ilk sahibkar (onboarding), deaktivasiya.
-    // =====================================================================
-
-    /** MƏQSƏD işləyir: studiya + ilk sahibkar bir addımda, sahibkar yeni studiyaya möhürlənir. */
-    public function test_tenant_purpose_onboarding_creates_studio_with_its_first_owner(): void
-    {
-        $platformAdmin = $this->alfa->user('owner');
-        $platformAdmin->update(['is_platform_admin' => true]);
-
-        $this->actingAs($platformAdmin->fresh());
-        Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->alfa->tenant->id);
-        AccessMatrix::flushCache();
-
-        Livewire::test(CreateTenant::class)
-            ->fillForm([
-                'name' => 'Qamma Studiya',
-                'slug' => 'qamma',
-                'active' => true,
-                'owner_name' => 'Qamma Sahibkar',
-                'owner_email' => 'owner@qamma.test',
-                'owner_password' => 'cox-guclu-sifre',
-            ])
-            ->call('create')
-            ->assertHasNoFormErrors();
-
-        $tenant = Tenant::where('slug', 'qamma')->first();
-        $this->assertNotNull($tenant);
-
-        $owner = User::withoutGlobalScope('tenant')->where('email', 'owner@qamma.test')->first();
-        $this->assertNotNull($owner, 'İlk sahibkar yaradılmadı.');
-        $this->assertSame($tenant->id, $owner->tenant_id, 'Sahibkar yeni studiyaya möhürlənməlidir.');
-        $this->assertSame(StaffRole::Owner, $owner->role);
-        $this->assertTrue($owner->is_active);
-        $this->assertNotSame('cox-guclu-sifre', $owner->password, 'Şifrə hash-lənməlidir.');
-        $this->assertTrue(Hash::check('cox-guclu-sifre', $owner->password));
-    }
-
-    /** MƏQSƏD işləyir: deaktiv studiyanın işçisi panelə girə bilmir. */
-    public function test_inactive_tenant_closes_the_panel_for_its_staff(): void
-    {
-        $owner = $this->alfa->user('owner');
-        $panel = Filament::getPanel('app');
-
-        $this->assertTrue($owner->canAccessPanel($panel));
-
-        $this->alfa->tenant->update(['active' => false]);
-        $owner->unsetRelation('tenant');
-
-        $this->assertFalse($owner->fresh()->canAccessPanel($panel), 'Deaktiv studiya girişi bağlamalıdır.');
-        // Digər studiya təsirlənmir.
-        $this->assertTrue($this->beta->user('owner')->canAccessPanel($panel));
-    }
-
-    /**
-     * QA TAPINTI [ORTA]: `users.email` QLOBAL unikaldır (tenant daxilində deyil).
-     * Ona görə eyni şəxs iki studiyanın sahibkarı ola bilmir — ikinci studiya
-     * yaradılarkən eyni e-poçt rədd edilir. Çoxkirayəli SaaS-da bu ciddi
-     * məhdudiyyətdir (agentlik, filial, ortaq sahibkar ssenariləri).
-     *
-     * Fayl: database/migrations/0001_01_01_000000_create_users_table.php:17
-     *       (`$table->string('email')->unique()` — tenant_id ilə birgə deyil),
-     *       app/Filament/Resources/TenantResource.php:74 (->unique('users','email')).
-     * Gözlənilən: `unique(['tenant_id','email'])`.
-     * Faktiki: qlobal unikallıq; form validasiyası imtina edir.
-     */
-    public function test_same_email_cannot_own_two_studios(): void
-    {
-        $email = $this->alfa->user('owner')->email;
-
-        $platformAdmin = $this->alfa->user('owner');
-        $platformAdmin->update(['is_platform_admin' => true]);
-        $this->actingAs($platformAdmin->fresh());
-        Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->alfa->tenant->id);
-        AccessMatrix::flushCache();
-
-        Livewire::test(CreateTenant::class)
-            ->fillForm([
-                'name' => 'Delta Studiya', 'slug' => 'delta', 'active' => true,
-                'owner_name' => 'Delta Sahibkar',
-                'owner_email' => $email,
-                'owner_password' => 'cox-guclu-sifre',
-            ])
-            ->call('create')
-            ->assertHasFormErrors(['owner_email']);
-
-        $this->assertNull(Tenant::where('slug', 'delta')->first());
-    }
-
-    /** Silmə: studiya silinə bilmir (policy `delete` həmişə false) — məlumat itkisi qarşısı. */
-    public function test_tenant_cannot_be_deleted_by_anyone(): void
-    {
-        $platformAdmin = $this->alfa->user('owner');
-        $platformAdmin->update(['is_platform_admin' => true]);
-
-        $this->assertFalse($platformAdmin->fresh()->can('delete', $this->alfa->tenant));
-        $this->assertFalse($platformAdmin->fresh()->can('forceDelete', $this->alfa->tenant));
-    }
-
-    /** İcazə: studiya modulu platforma admininə bağlıdır. */
-    public function test_tenant_module_is_platform_admin_only(): void
-    {
-        $this->assertFalse($this->alfa->user('owner')->can('viewAny', Tenant::class));
-        $this->assertFalse($this->alfa->user('project_manager')->can('viewAny', Tenant::class));
-
-        $this->actingAs($this->alfa->user('project_manager'));
-        Filament::setCurrentPanel('app');
-        $this->assertFalse(TenantResource::canAccess());
     }
 
     // =====================================================================
@@ -1423,16 +1020,16 @@ class AdminModulesAQaTest extends TestCase
             ->fillForm([
                 'name' => 'Yeni Dizayner',
                 'email' => 'yeni@alpha.test',
-                'role' => StaffRole::Designer->value,
+                // Vahid «Rol» seçimi (2026-10-22): rol sətrinin id-si.
+                'role_id' => Role::query()->where('key', StaffRole::Designer->value)->value('id'),
                 'password' => 'cox-guclu-sifre',
                 'is_active' => true,
             ])
             ->call('create')
             ->assertHasNoFormErrors();
 
-        $user = $this->inTenant($this->alfa, fn () => User::where('email', 'yeni@alpha.test')->first());
+        $user = $this->inStudio($this->alfa, fn () => User::where('email', 'yeni@alpha.test')->first());
         $this->assertNotNull($user);
-        $this->assertSame($this->alfa->tenant->id, $user->tenant_id);
         $this->assertSame(StaffRole::Designer, $user->role);
         $this->assertTrue(Hash::check('cox-guclu-sifre', $user->password));
 
@@ -1481,7 +1078,7 @@ class AdminModulesAQaTest extends TestCase
         }
 
         // İkinci sahibkar yarandıqda məhdudiyyət aradan qalxır.
-        $this->inTenant($this->alfa, fn () => User::create([
+        $this->inStudio($this->alfa, fn () => User::create([
             'name' => 'İkinci sahibkar', 'email' => 'owner2@alpha.test',
             'password' => 'secret123', 'role' => StaffRole::Owner->value, 'is_active' => true,
         ]));
@@ -1506,7 +1103,7 @@ class AdminModulesAQaTest extends TestCase
     {
         $designer = $this->alfa->user('designer');
         $email = $designer->email;
-        $this->inTenant($this->alfa, fn () => User::find($designer->id)->delete());
+        $this->inStudio($this->alfa, fn () => User::find($designer->id)->delete());
 
         $this->asStaff($this->alfa, 'owner');
 
@@ -1530,23 +1127,17 @@ class AdminModulesAQaTest extends TestCase
     }
 
     /**
-     * QA TAPINTI [ORTA]: e-poçt unikallığı tenant daxilində deyil, QLOBALDIR.
-     * Başqa studiyada mövcud olan e-poçtla işçi yaratmaq mümkün deyil, üstəlik
-     * xəta mesajı başqa studiyanın məlumatının mövcudluğunu dolayısı ilə açır
-     * (hesab sayımı / enumeration).
-     *
-     * Fayl: database/migrations/0001_01_01_000000_create_users_table.php:17.
-     * Gözlənilən: `unique(['tenant_id','email'])`.
+     * İşçinin e-poçtu unikaldır — mövcud e-poçtla ikinci işçi yaradılmır.
      */
-    public function test_user_email_uniqueness_is_global_across_studios(): void
+    public function test_user_email_is_unique(): void
     {
-        $betaEmail = $this->beta->user('designer')->email;
+        $takenEmail = $this->alfa->user('designer')->email;
 
         $this->asStaff($this->alfa, 'owner');
 
         Livewire::test(CreateUser::class)
             ->fillForm([
-                'name' => 'Alpha dizayner 2', 'email' => $betaEmail,
+                'name' => 'Alpha dizayner 2', 'email' => $takenEmail,
                 'role' => StaffRole::Designer->value, 'password' => 'cox-guclu-sifre', 'is_active' => true,
             ])
             ->call('create')
@@ -1566,18 +1157,5 @@ class AdminModulesAQaTest extends TestCase
         $this->assertTrue($pm->can('view', $pm));
         // Özünü silmək olmaz.
         $this->assertFalse($owner->can('delete', $owner));
-        // Başqa studiyanın işçisi toxunulmazdır.
-        $this->assertFalse($owner->can('update', $this->beta->user('designer')));
-    }
-
-    /** Tenant scope: komanda siyahısı yalnız öz studiyasını göstərir. */
-    public function test_user_list_is_tenant_scoped(): void
-    {
-        $this->asStaff($this->alfa, 'owner');
-
-        Livewire::test(ListUsers::class)
-            ->assertOk()
-            ->assertCanSeeTableRecords([$this->alfa->user('designer')])
-            ->assertCanNotSeeTableRecords([$this->beta->user('designer')]);
     }
 }

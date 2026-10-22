@@ -6,7 +6,6 @@ use App\Models\Brief;
 use App\Models\BriefQuestion;
 use App\Models\BriefSection;
 use App\Services\Brief\BriefService;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,7 +54,7 @@ class BriefClientTest extends TestCase
 
         $this->studio = StudioWorld::make('brief-qa2');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->brief = BriefFixture::present($this->studio->project);
         });
     }
@@ -674,9 +673,7 @@ class BriefClientTest extends TestCase
 
         // Yad brifin otağı.
         $otherWorld = StudioWorld::make('brief-qa2-other');
-        $otherBrief = app(TenantContext::class)->actingAs(
-            $otherWorld->tenant->id,
-            fn () => BriefFixture::present($otherWorld->project),
+        $otherBrief = value(fn () => BriefFixture::present($otherWorld->project),
         );
         $foreignRoom = $otherBrief->rooms()->create(['room_type' => 'bedroom', 'label' => 'Yad otaq', 'position' => 1]);
 
@@ -778,7 +775,7 @@ class BriefClientTest extends TestCase
 
         // Yad studiyanın ÖZ brifi təqdim edilmiş olmalıdır — yoxsa aşağıda öz
         // bölməsini açanda da 404 alar və test yanlış səbəbdən yaşıl/qırmızı olar.
-        app(TenantContext::class)->actingAs($other->tenant->id, fn () => BriefFixture::present($other->project));
+        value(fn () => BriefFixture::present($other->project));
         $section = $this->section('object');
         $project = $this->studio->project->id;
 
@@ -792,8 +789,8 @@ class BriefClientTest extends TestCase
             'delegated' => false,
         ])->assertNotFound();
 
-        // Bölmə/şablon bankı studiyalar arasında PAYLAŞILANDIR (tenant-a bağlı
-        // deyil), ona görə yad studiyanın müştərisi eyni bölmə id-si ilə ÖZ
+        // Bölmə/şablon bankı müştərilər arasında PAYLAŞILANDIR, ona görə
+        // başqa müştəri eyni bölmə id-si ilə ÖZ
         // layihəsini aça bilər — bu normaldır. Vacib olan odur ki, yazdığı cavab
         // ÖZ brifinə düşsün, bizim brifə toxunmasın.
         $stranger->get(route('portal.brief.section', [$other->project->id, $section->id]))->assertOk();
@@ -806,9 +803,7 @@ class BriefClientTest extends TestCase
 
         $this->assertSame(0, $this->brief->fresh()->answers()->count(), 'Yad studiyanın yazısı bizim brifə düşməməlidir.');
 
-        $otherBrief = app(TenantContext::class)->actingAs(
-            $other->tenant->id,
-            fn () => BriefFixture::present($other->project),
+        $otherBrief = value(fn () => BriefFixture::present($other->project),
         );
         $this->assertSame(1, $otherBrief->answers()->count());
     }

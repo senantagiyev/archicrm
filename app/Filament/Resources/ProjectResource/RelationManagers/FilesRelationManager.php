@@ -38,7 +38,7 @@ class FilesRelationManager extends RelationManager
             Forms\Components\FileUpload::make('file_path')
                 ->label('Fayl')
                 ->acceptedFileTypes(['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'text/csv'])
-                ->maxSize(20480)
+                ->maxSize(SafeUpload::MAX_KILOBYTES)
                 ->rules([SafeUpload::document()])
                 ->helperText('SVG və icra olunan fayllar qəbul edilmir.')
                 ->disk('public')

@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\PurchaseOrderStatus;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,9 +10,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 
+/**
+ * KÖHNƏ (2026-10-22): «Satınalma» modulu sahibkarın qərarı ilə silinib — UI,
+ * policy, avtomatlaşdırma və maliyyə hesablamaları bu modeli artıq oxumur.
+ * Cədvəl və model yalnız tarixçə (activity log morph map) üçün saxlanılır.
+ */
 class PurchaseOrder extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity, SoftDeletes;
+    use HasFactory, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'supplier_id', 'project_id', 'order_date', 'items',

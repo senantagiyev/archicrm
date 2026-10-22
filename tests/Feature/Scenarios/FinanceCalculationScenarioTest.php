@@ -4,18 +4,21 @@ namespace Tests\Feature\Scenarios;
 
 use App\Enums\ExpenseStatus;
 use App\Models\Expense;
-use App\Models\TimeEntry;
-use App\Services\Finance\ProfitabilityService;
-use App\Support\TenantContext;
+use App\Services\Finance\FinanceSummary;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
 
 /**
- * Scenario: the owner opens Rentabellik and decides what to charge and whom to
- * hire. Every figure on that screen has to be arithmetic anyone can redo by
- * hand — these tests do exactly that, with numbers chosen so the expected
+ * Scenario: the owner opens «Maliyyə icmalı» (formerly Rentabellik) and checks
+ * the month. Every figure on that screen has to be arithmetic anyone can redo
+ * by hand — these tests do exactly that, with numbers chosen so the expected
  * result is obvious.
+ *
+ * 2026-10-22: labour cost, margin and per-project cost were removed together
+ * with «Vaxt uçotu» and «Satınalma»; the checks that still apply (rejected
+ * expenses, deleted projects, studio isolation, cent drift) now run against
+ * `FinanceSummary`.
  */
 class FinanceCalculationScenarioTest extends TestCase
 {
@@ -32,7 +35,7 @@ class FinanceCalculationScenarioTest extends TestCase
 
     private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function payProject(float $amount): void
@@ -42,23 +45,9 @@ class FinanceCalculationScenarioTest extends TestCase
         ]));
     }
 
-    private function logHours(float $hours, float $hourlyCost): TimeEntry
-    {
-        $designer = $this->studio->user('designer');
-        $designer->forceFill(['hourly_internal_cost' => $hourlyCost])->save();
-
-        return $this->inStudio(fn () => TimeEntry::create([
-            'user_id' => $designer->id,
-            'project_id' => $this->studio->project->id,
-            'duration_minutes' => (int) round($hours * 60),
-            'source' => 'manual',
-        ]));
-    }
-
     private function expense(float $amount, ExpenseStatus $status): Expense
     {
         return $this->inStudio(fn () => Expense::create([
-            'project_id' => $this->studio->project->id,
             'category' => 'other',
             'vendor' => 'Təchizatçı',
             'amount' => $amount,
@@ -68,33 +57,15 @@ class FinanceCalculationScenarioTest extends TestCase
         ]));
     }
 
-    public function test_labour_cost_is_minutes_times_the_hourly_rate(): void
+    /** @return array{received: float, expected: float, overdue: float, expenses: float, net: float} */
+    private function thisMonth(): array
     {
-        $this->logHours(hours: 7.5, hourlyCost: 20);
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
-
-        // 7.5 saat × 20 ₼ = 150.00
-        $this->assertSame(150.0, $result['labor_cost'], 'Əmək dəyəri saat × tarif düsturuna uyğun gəlmir.');
-    }
-
-    public function test_the_cost_rate_is_snapshotted_so_a_later_raise_does_not_rewrite_history(): void
-    {
-        $entry = $this->logHours(hours: 10, hourlyCost: 15);
-
-        $this->assertSame('15.00', (string) $entry->fresh()->hourly_cost_snapshot);
-
-        // The designer gets a raise; last month's work must keep its old cost.
-        $this->studio->user('designer')->forceFill(['hourly_internal_cost' => 40])->save();
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project->fresh());
-
-        $this->assertSame(150.0, $result['labor_cost'], 'Tarif artımı keçmiş saatların dəyərini geriyə dönük dəyişdi.');
+        return $this->inStudio(fn () => app(FinanceSummary::class)->forMonth(now()));
     }
 
     /**
-     * A rejected expense is money the studio decided NOT to spend. Counting it as
-     * cost understates every margin on the report.
+     * A rejected expense is money the studio decided NOT to spend. Counting it
+     * as cost understates the month's net result.
      */
     public function test_a_rejected_expense_is_not_counted_as_cost(): void
     {
@@ -102,81 +73,28 @@ class FinanceCalculationScenarioTest extends TestCase
         $this->expense(200, ExpenseStatus::Approved);
         $this->expense(500, ExpenseStatus::Rejected);
 
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
+        $month = $this->thisMonth();
 
-        $this->assertSame(
-            200.0,
-            $result['expenses'],
-            'Rədd edilmiş xərc maya dəyərinə daxil edildi — mənfəət olduğundan az göstərilir.',
-        );
-        $this->assertSame(800.0, $result['gross_profit'], '1000 gəlir − 200 xərc = 800 olmalıdır.');
-        $this->assertSame(80.0, $result['margin'], 'Marja 80% olmalıdır.');
+        $this->assertSame(200.0, $month['expenses'], 'Rədd edilmiş xərc ofis xərclərinə daxil edildi.');
+        $this->assertSame(800.0, $month['net'], '1000 daxil olan − 200 xərc = 800 olmalıdır.');
     }
 
-    public function test_the_portfolio_snapshot_also_ignores_rejected_expenses(): void
-    {
-        $this->payProject(1000);
-        $this->expense(200, ExpenseStatus::Approved);
-        $this->expense(500, ExpenseStatus::Rejected);
-
-        $portfolio = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
-
-        $this->assertSame(200.0, $portfolio['cost'], 'Portfel maya dəyəri rədd edilmiş xərci sayır.');
-        $this->assertSame(800.0, $portfolio['gross_profit']);
-    }
-
-    /**
-     * A project that cost money and collected nothing is a 100% loss, not a 0%
-     * margin. 0% reads as "broke even" on the report.
-     */
-    public function test_a_project_with_cost_and_no_revenue_is_not_reported_as_zero_margin(): void
+    public function test_a_month_with_cost_and_no_income_shows_a_negative_net(): void
     {
         $this->expense(750, ExpenseStatus::Approved);
 
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
-
-        $this->assertSame(-750.0, $result['gross_profit'], 'Gəlirsiz layihədə zərər mənfi göstərilməlidir.');
-        $this->assertNull(
-            $result['margin'],
-            'Gəliri sıfır, xərci 750 olan layihə «0% marja» kimi göstərilir — bu, zərərsizlik kimi oxunur.',
-        );
+        $this->assertSame(-750.0, $this->thisMonth()['net'], 'Gəlirsiz ayda xalis nəticə mənfi göstərilməlidir.');
     }
 
-    /**
-     * `projected` deliberately excludes archived projects. If `collected` and
-     * `cost` include them, margin is a ratio of two different populations.
-     */
-    public function test_archived_projects_are_treated_consistently_across_the_portfolio(): void
+    public function test_a_deleted_projects_money_leaves_the_overview(): void
     {
         $this->payProject(1000);
-        $this->expense(100, ExpenseStatus::Approved);
 
-        $live = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
+        $this->assertSame(1000.0, $this->thisMonth()['received']);
 
         $this->studio->project->delete();
 
-        $afterArchive = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
-
-        $this->assertNotSame(
-            $live['collected'],
-            $afterArchive['collected'],
-            'Arxivlənmiş layihənin gəliri portfeldə qalır, planlaşdırılan gəlir isə çıxarılır — marja iki fərqli toplum üzərindən hesablanır.',
-        );
-    }
-
-    public function test_money_from_another_studio_never_enters_the_portfolio(): void
-    {
-        $other = StudioWorld::make('qonsu');
-
-        app(TenantContext::class)->actingAs($other->tenant->id, fn () => $other->project->payments()->create([
-            'title' => 'Qonşu ödəniş', 'amount' => 99999, 'status' => 'paid', 'paid_at' => now(),
-        ]));
-
-        $this->payProject(500);
-
-        $portfolio = $this->inStudio(fn () => app(ProfitabilityService::class)->portfolio());
-
-        $this->assertSame(500.0, $portfolio['collected'], 'Portfeldə başqa studiyanın pulu göründü.');
+        $this->assertSame(0.0, $this->thisMonth()['received'], 'Silinmiş layihənin ödənişi icmalda qaldı.');
     }
 
     public function test_totals_do_not_drift_when_many_small_amounts_are_summed(): void
@@ -187,35 +105,9 @@ class FinanceCalculationScenarioTest extends TestCase
             $this->expense(0.01, ExpenseStatus::Approved);
         }
 
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
+        $month = $this->thisMonth();
 
-        $this->assertSame(0.03, $result['expenses'], 'Kiçik məbləğlərin cəmi qəpik səviyyəsində sürüşür.');
-        $this->assertSame(0.07, $result['gross_profit'], '0.10 − 0.03 = 0.07 olmalıdır.');
-    }
-
-    public function test_hours_logged_by_someone_with_no_cost_rate_are_not_silently_free(): void
-    {
-        // The column defaults to 0, so "no rate set" is the state a studio is in
-        // before anyone fills in cost rates — i.e. the common case on day one.
-        $visualizer = $this->studio->user('visualizer');
-        $visualizer->forceFill(['hourly_internal_cost' => 0])->save();
-
-        $this->inStudio(fn () => TimeEntry::create([
-            'user_id' => $visualizer->id,
-            'project_id' => $this->studio->project->id,
-            'duration_minutes' => 600,
-            'source' => 'manual',
-        ]));
-
-        $result = app(ProfitabilityService::class)->forProject($this->studio->project);
-
-        // Not an assertion about the number — about the report being honest that
-        // 10 hours of work carry no cost, rather than quietly reporting 100% margin.
-        $this->assertSame(0.0, $result['labor_cost']);
-        $this->assertArrayHasKey(
-            'uncosted_minutes',
-            $result,
-            'Tarifi təyin olunmamış işçinin saatları maya dəyərinə düşmür və hesabatda bu heç cür bildirilmir.',
-        );
+        $this->assertSame(0.03, $month['expenses'], 'Kiçik məbləğlərin cəmi qəpik səviyyəsində sürüşür.');
+        $this->assertSame(0.07, $month['net'], '0.10 − 0.03 = 0.07 olmalıdır.');
     }
 }

@@ -7,15 +7,16 @@ use App\Enums\Domain;
 use App\Filament\Resources\RoleResource\Pages;
 use App\Models\Role;
 use App\Support\AccessMatrix;
+use Closure;
 use Filament\Actions;
 use Filament\Forms;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Validation\Rules\Unique;
 
 class RoleResource extends Resource
 {
@@ -46,17 +47,6 @@ class RoleResource extends Resource
         $user = auth()->user();
 
         return $user !== null && AccessMatrix::allows($user, Domain::OwnerDashboard, AccessLevel::Full);
-    }
-
-    /**
-     * The studio sees the platform-wide catalogue plus its own roles. Editing a
-     * platform row from here copies it into the studio first (see EditRole), so
-     * one studio's governance decisions never reach another's. Once copied, the
-     * copy replaces the platform row in the list — one role, one row.
-     */
-    public static function getEloquentQuery(): Builder
-    {
-        return parent::getEloquentQuery()->catalogFor(auth()->user()?->tenant_id);
     }
 
     /** AZ labels for the access domains (TZ §5.4). */
@@ -92,33 +82,26 @@ class RoleResource extends Resource
 
         return $form->schema([
             Section::make('Rol')->columns(2)->schema([
-                Forms\Components\TextInput::make('key')
-                    ->label('Açar (key)')
-                    ->required()
-                    ->maxLength(50)
-                    // Unique per studio, matching the (tenant_id, key) index. A
-                    // bare unique rule blocked a studio from using a key that
-                    // exists only in another studio — and refused to re-save a
-                    // global role once any studio had forked it.
-                    ->unique(
-                        ignoreRecord: true,
-                        modifyRuleUsing: fn (Unique $rule) => $rule->where('tenant_id', auth()->user()?->tenant_id),
-                    )
-                    // A standard role's key is how the staff enum finds it; a
-                    // studio copy keeps that key or it stops replacing the role.
-                    ->disabled(fn (?Role $record) => $record?->is_system || $record?->isStudioCopy())
-                    // A custom role must not take a standard role's key — it
-                    // would silently replace that role for every holder.
-                    ->notIn(fn (?Role $record) => array_values(array_diff(Role::platformKeys(), [$record?->key])))
-                    ->validationMessages([
-                        'unique' => 'Bu açar artıq studiyanızın başqa rolunda istifadə olunur. Başqa açar yazın.',
-                        'not_in' => 'Bu açar standart rola aiddir. Standart rolu dəyişmək üçün siyahıda həmin rolu redaktə edin.',
-                    ])
-                    ->helperText('Standart rollarda dəyişdirilə bilməz.'),
+                // Texniki açar (`key`) formada YOXDUR (sahibkar, 2026-10-22: «xüsusi /
+                // sistem rolu» fərqi olmasın). Yeni rolda addan yaranır
+                // (`CreateRole`), mövcud rolda dəyişmir — əsas rolların açarı
+                // `StaffRole` enum-una bağlıdır və dəyişsə, kod rolu itirər.
                 Forms\Components\TextInput::make('name')
                     ->label('Ad')
                     ->required()
-                    ->maxLength(120),
+                    ->maxLength(120)
+                    // Komanda formasında rol adla seçilir — eyni adlı iki rol
+                    // seçimi mənasız edərdi.
+                    ->rule(fn (?Role $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+                        $taken = Role::query()
+                            ->where('name', trim((string) $value))
+                            ->when($record, fn (Builder $query) => $query->whereKeyNot($record->getKey()))
+                            ->exists();
+
+                        if ($taken) {
+                            $fail('Bu adda rol artıq var. Başqa ad yazın.');
+                        }
+                    }),
                 Forms\Components\Toggle::make('own_projects_only')
                     ->label('Yalnız öz layihələri')
                     ->helperText('Layihə səviyyəli hüquqlar yalnız üzv olduğu layihələrə şamil olunur.'),
@@ -137,14 +120,7 @@ class RoleResource extends Resource
             ->columns([
                 Tables\Columns\TextColumn::make('name')
                     ->label('Ad')
-                    ->description(fn (Role $r) => $r->isStudioCopy()
-                        ? $r->key.' · standart rol, studiyanızda dəyişdirilib'
-                        : $r->key)
                     ->searchable(),
-                Tables\Columns\IconColumn::make('is_system')
-                    ->label('Sistem')
-                    ->tooltip('Standart (sistem) rolu: açarı dəyişmir və silinmir. Redaktə etdikdə studiyanız üçün öz versiyası saxlanılır.')
-                    ->boolean(),
                 Tables\Columns\IconColumn::make('own_projects_only')
                     ->label('Öz layihələri')
                     ->boolean(),
@@ -155,13 +131,34 @@ class RoleResource extends Resource
             ->defaultSort('id')
             ->actions([
                 Actions\EditAction::make(),
-                // Platform-wide rows belong to every studio; a studio may only
-                // delete a role it created itself.
-                Actions\DeleteAction::make()
-                    ->label(fn (Role $r) => $r->isStudioCopy() ? 'Standarta qaytar' : 'Sil')
-                    ->visible(fn (Role $r) => ! $r->is_system && $r->tenant_id !== null),
+                static::deleteAction(Actions\DeleteAction::make()),
             ])
             ->bulkActions([]);
+    }
+
+    /**
+     * «Sil» hər rolda görünür; silinə bilməyən rolda (əsas rol) modal SƏBƏBİ
+     * yazır və təsdiq düyməsi olmur.
+     * Əvvəl düymə səssizcə gizlənirdi. `before` qapısı xam Livewire
+     * `mountAction` çağırışını da dayandırır. İşçiyə təyin olunmuş rolu
+     * `Role::deleting` saxlayır — səbəb bildirişdə görünür.
+     */
+    public static function deleteAction(Actions\DeleteAction $action): Actions\DeleteAction
+    {
+        $blocker = fn (Role $record): ?string => $record->deletionBlocker();
+
+        return $action
+            ->label('Sil')
+            ->modalHeading(fn (Role $record): string => $blocker($record) ? 'Rol silinə bilməz' : 'Rolu sil')
+            ->modalDescription(fn (Role $record): string => $blocker($record) ?? 'Rol birdəfəlik silinəcək. Davam edilsin?')
+            ->modalSubmitAction(fn (Role $record, $action) => $blocker($record) ? false : $action)
+            ->before(function (Actions\DeleteAction $action, Role $record) use ($blocker): void {
+                if ($reason = $blocker($record)) {
+                    Notification::make()->danger()->title('Rol silinmədi')->body($reason)->send();
+                    $action->cancel();
+                }
+            })
+            ->after(fn () => AccessMatrix::flushCache());
     }
 
     public static function getPages(): array

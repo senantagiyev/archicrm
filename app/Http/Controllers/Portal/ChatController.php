@@ -78,8 +78,8 @@ class ChatController extends Controller
             : ($request->hasFile('attachment') ? ChatMessage::KIND_FILE : ChatMessage::KIND_TEXT);
 
         $fileRules = $kind === ChatMessage::KIND_VOICE
-            ? ['file', 'max:10240', SafeUpload::audio()]
-            : ['file', 'max:10240', SafeUpload::document()];
+            ? ['file', SafeUpload::maxRule(), SafeUpload::audio()]
+            : ['file', SafeUpload::maxRule(), SafeUpload::document()];
 
         $validated = $request->validate([
             // Fayl-yalnız mesajda mətn olmur; amma ikisi də boş ola bilməz.

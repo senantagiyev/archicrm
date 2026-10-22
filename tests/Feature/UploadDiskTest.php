@@ -2,10 +2,9 @@
 
 namespace Tests\Feature;
 
-use App\Filament\Resources\ProjectResource\RelationManagers\DiaryRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\DocumentsRelationManager;
 use App\Filament\Resources\ProjectResource\RelationManagers\FilesRelationManager;
-use App\Filament\Resources\ProjectResource\RelationManagers\ProcurementItemsRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use Filament\Forms\Components\FileUpload;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\File;
@@ -91,8 +90,7 @@ class UploadDiskTest extends TestCase
         return [
             'Sənədlər' => [DocumentsRelationManager::class, 'form'],
             'Fayllar' => [FilesRelationManager::class, 'form'],
-            'Gündəlik' => [DiaryRelationManager::class, 'form'],
-            'Komplektasiya' => [ProcurementItemsRelationManager::class, 'form'],
+            'Gündəlik' => [SupervisionRelationManager::class, 'diaryForm'],
         ];
     }
 

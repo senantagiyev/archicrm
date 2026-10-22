@@ -15,65 +15,72 @@ class BriefQuestionBankSeeder extends Seeder
      * commercial template is defined inline (TZ §8.8: ≥2 templates). Runtime rows
      * stay editable in Filament without breaking old answers (answers FK to
      * question ids; keys are stable).
+     *
+     * Sistem şablonu paneldən birbaşa redaktə olunur. Redaktə olunmuş şablona
+     * (`customized_at` dolu) seeder TOXUNMUR — nə ad/təsvirə, nə bölmə və
+     * suallara; əks halda növbəti `db:seed` admin dəyişikliyini əzərdi.
+     * `is_default` / `active` isə yalnız şablon YARADILANDA yazılır: admin
+     * defoltu başqa brifə keçirə və ya şablonu söndürə bilər.
      */
     public function run(): void
     {
         // Spec Part 8.1 — level 1: the ~3 min starter questionnaire used before /
         // right after the contract. Its question keys deliberately mirror the
         // Premium bank so BriefService::switchTemplate() carries the answers over.
-        $quick = BriefTemplate::updateOrCreate(
-            ['key' => 'quick'],
-            [
-                'level' => BriefTemplate::LEVEL_QUICK,
-                'name' => ['az' => 'Quick Brief', 'ru' => 'Quick Brief', 'en' => 'Quick Brief'],
-                'description' => ['az' => 'Layihənin sürətli yaradılması üçün ~3 dəqiqəlik başlanğıc anket.'],
-                'is_default' => false,
-                'active' => true,
-                'position' => 0,
-            ],
-        );
+        $quick = $this->upsertTemplate('quick', [
+            'level' => BriefTemplate::LEVEL_QUICK,
+            'name' => ['az' => 'Quick Brief', 'ru' => 'Quick Brief', 'en' => 'Quick Brief'],
+            'description' => ['az' => 'Layihənin sürətli yaradılması üçün ~3 dəqiqəlik başlanğıc anket.'],
+            'position' => 0,
+        ], isDefault: false);
 
-        $residential = BriefTemplate::updateOrCreate(
-            ['key' => 'residential'],
-            [
-                'level' => BriefTemplate::LEVEL_PREMIUM,
-                'name' => ['az' => 'Yaşayış obyekti', 'ru' => 'Жилой объект', 'en' => 'Residential'],
-                'description' => ['az' => 'Mənzil və evlər üçün tam brif.'],
-                'is_default' => true,
-                'active' => true,
-                'position' => 1,
-            ],
-        );
+        $residential = $this->upsertTemplate('residential', [
+            'level' => BriefTemplate::LEVEL_PREMIUM,
+            'name' => ['az' => 'Yaşayış obyekti', 'ru' => 'Жилой объект', 'en' => 'Residential'],
+            'description' => ['az' => 'Mənzil və evlər üçün tam brif.'],
+            'position' => 1,
+        ], isDefault: true);
 
-        $commercial = BriefTemplate::updateOrCreate(
-            ['key' => 'commercial'],
-            [
-                'level' => BriefTemplate::LEVEL_PREMIUM,
-                'name' => ['az' => 'Kommersiya obyekti', 'ru' => 'Коммерческий объект', 'en' => 'Commercial'],
-                'description' => ['az' => 'Ofis, mağaza, restoran kimi obyektlər üçün qısaldılmış brif.'],
-                'is_default' => false,
-                'active' => true,
-                'position' => 2,
-            ],
-        );
+        $commercial = $this->upsertTemplate('commercial', [
+            'level' => BriefTemplate::LEVEL_PREMIUM,
+            'name' => ['az' => 'Kommersiya obyekti', 'ru' => 'Коммерческий объект', 'en' => 'Commercial'],
+            'description' => ['az' => 'Ofis, mağaza, restoran kimi obyektlər üçün qısaldılmış brif.'],
+            'position' => 2,
+        ], isDefault: false);
 
-        $bank = require database_path('seeders/brief/bank.php');
+        $this->syncBank($residential, require database_path('seeders/brief/bank.php'));
+        $this->syncBank($commercial, $this->commercialBank());
+        $this->syncBank($quick, $this->quickBank());
+    }
+
+    /** @param  array<string, mixed>  $attributes */
+    private function upsertTemplate(string $key, array $attributes, bool $isDefault): BriefTemplate
+    {
+        $template = BriefTemplate::query()->where('key', $key)->first();
+
+        if ($template === null) {
+            return BriefTemplate::create($attributes + ['key' => $key, 'is_default' => $isDefault, 'active' => true]);
+        }
+
+        if (! $template->isCustomized()) {
+            $template->update($attributes);
+        }
+
+        return $template;
+    }
+
+    /** @param  array<int, array<string, mixed>>  $bank */
+    private function syncBank(BriefTemplate $template, array $bank): void
+    {
+        if ($template->isCustomized()) {
+            return;
+        }
+
         foreach ($bank as $position => $sectionData) {
-            $this->upsertSection($residential->id, $position, $sectionData);
+            $this->upsertSection($template->id, $position, $sectionData);
         }
-        $this->deactivateStaleSections($residential->id, array_column($bank, 'key'));
 
-        $commercialBank = $this->commercialBank();
-        foreach ($commercialBank as $position => $sectionData) {
-            $this->upsertSection($commercial->id, $position, $sectionData);
-        }
-        $this->deactivateStaleSections($commercial->id, array_column($commercialBank, 'key'));
-
-        $quickBank = $this->quickBank();
-        foreach ($quickBank as $position => $sectionData) {
-            $this->upsertSection($quick->id, $position, $sectionData);
-        }
-        $this->deactivateStaleSections($quick->id, array_column($quickBank, 'key'));
+        $this->deactivateStaleSections($template->id, array_column($bank, 'key'));
     }
 
     /**

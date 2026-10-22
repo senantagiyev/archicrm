@@ -4,19 +4,14 @@ namespace Tests\Feature\QA;
 
 use App\Enums\ExpenseStatus;
 use App\Enums\InvoiceStatus;
-use App\Enums\ProjectStatus;
-use App\Enums\PurchaseOrderStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Project;
-use App\Models\PurchaseOrder;
-use App\Models\Supplier;
-use App\Models\TimeEntry;
-use App\Services\Finance\ProfitabilityService;
+use App\Services\Finance\FinanceSummary;
 use App\Services\Finance\ProjectFinanceService;
 use App\Support\Csv;
-use App\Support\TenantContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -58,13 +53,48 @@ class FinanceQaTest extends TestCase
 
     private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
-    private function svc(): ProfitabilityService
+    /**
+     * Ayın göstəriciləri — «Maliyyə icmalı» və Dashboard-un ortaq mənbəyi.
+     * 2026-10-22: köhnə `ProfitabilityService` (rentabellik, əmək, satınalma)
+     * silindi; ödəniş və xərc yoxlamaları bu servisə köçürüldü.
+     *
+     * @return array{received: float, expected: float, overdue: float, expenses: float, net: float}
+     */
+    private function summary(): array
     {
-        // Servisin daxili memo keşi var — hər ssenaridə təzə nüsxə lazımdır.
-        return new ProfitabilityService;
+        return $this->inStudio(fn () => app(FinanceSummary::class)->forMonth(now()));
+    }
+
+    /**
+     * Fakturalar üzrə debitor borc — köhnə `portfolio()` ilə EYNİ SQL
+     * (`SUM(total - paid_amount)`). Faktura invariantları modeldədir və qalır.
+     *
+     * @return array{receivable: float, overdue: float}
+     */
+    private function invoiceTotals(): array
+    {
+        return $this->inStudio(function (): array {
+            $open = fn () => Invoice::query()
+                ->whereHas('project')
+                ->whereIn('status', ['issued', 'sent', 'partially_paid', 'overdue']);
+
+            return [
+                'receivable' => round((float) $open()->selectRaw('COALESCE(SUM(total - paid_amount), 0) as r')->value('r'), 2),
+                'overdue' => round((float) $open()
+                    ->whereNotNull('due_date')
+                    ->whereDate('due_date', '<', today())
+                    ->selectRaw('COALESCE(SUM(total - paid_amount), 0) as r')
+                    ->value('r'), 2),
+            ];
+        });
+    }
+
+    private function upcoming30(): float
+    {
+        return $this->inStudio(fn () => round((float) FinanceSummary::upcomingQuery(30)->sum('amount'), 2));
     }
 
     private function project(): Project
@@ -86,7 +116,6 @@ class FinanceQaTest extends TestCase
     private function expense(float $amount, ExpenseStatus $status = ExpenseStatus::Approved, ?string $currency = null): Expense
     {
         return $this->inStudio(fn () => Expense::create(array_filter([
-            'project_id' => $this->studio->project->id,
             'category' => 'material',
             'vendor' => 'Təchizatçı',
             'amount' => $amount,
@@ -95,34 +124,6 @@ class FinanceQaTest extends TestCase
             'status' => $status->value,
             'created_by_user_id' => $this->studio->user('accountant')->id,
         ], fn ($v) => $v !== null)));
-    }
-
-    private function hours(float $hours, float $rate): TimeEntry
-    {
-        $designer = $this->studio->user('designer');
-        $designer->forceFill(['hourly_internal_cost' => $rate])->save();
-
-        return $this->inStudio(fn () => TimeEntry::create([
-            'user_id' => $designer->id,
-            'project_id' => $this->studio->project->id,
-            'duration_minutes' => (int) round($hours * 60),
-            'source' => 'manual',
-        ]));
-    }
-
-    private function purchaseOrder(float $subtotal, float $tax = 0, string $status = 'ordered'): PurchaseOrder
-    {
-        return $this->inStudio(function () use ($subtotal, $tax, $status) {
-            $supplier = Supplier::create(['name' => 'Mebel MMC']);
-
-            return PurchaseOrder::create([
-                'supplier_id' => $supplier->id,
-                'project_id' => $this->studio->project->id,
-                'subtotal' => $subtotal,
-                'tax' => $tax,
-                'status' => $status,
-            ]);
-        });
     }
 
     private function invoice(array $attributes): Invoice
@@ -163,77 +164,10 @@ class FinanceQaTest extends TestCase
     }
 
     // =====================================================================
-    // 1. RENTABELLİK — 5 ƏL İLƏ HESABLANMIŞ SSENARİ
+    // 1. DAXİL OLAN PUL — YALNIZ ÖDƏNİLMİŞ ÖDƏNİŞLƏR
     // =====================================================================
 
-    /** Ssenari 1 — mənfəətli layihə. */
-    public function test_scenario_profitable_project_matches_hand_calculation(): void
-    {
-        $this->pay(12000);                    // gəlir 12 000.00
-        $this->hours(8, 25);                  // əmək 8 × 25 = 200.00
-        $this->expense(1500);                 // xərc 1 500.00
-        $this->purchaseOrder(2800, 200);      // satınalma 2 800 + 200 vergi = 3 000.00
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(12000.0, $r['revenue']);
-        $this->assertSame(200.0, $r['labor_cost']);
-        $this->assertSame(1500.0, $r['expenses']);
-        $this->assertSame(3000.0, $r['purchases']);
-        // Maya dəyəri = 200 + 1 500 + 3 000 = 4 700.00
-        $this->assertSame(4700.0, $r['cost']);
-        // Mənfəət = 12 000 − 4 700 = 7 300.00
-        $this->assertSame(7300.0, $r['gross_profit']);
-        // Marja = 7 300 / 12 000 × 100 = 60.8333… → 60.8
-        $this->assertSame(60.8, $r['margin']);
-    }
-
-    /** Ssenari 2 — zərərli layihə: mənfi mənfəət və mənfi marja. */
-    public function test_scenario_loss_making_project_matches_hand_calculation(): void
-    {
-        $this->pay(1000);
-        $this->expense(1750);
-
-        $r = $this->svc()->forProject($this->project());
-
-        // 1 000 − 1 750 = −750.00 ; marja = −750/1 000 = −75.0%
-        $this->assertSame(-750.0, $r['gross_profit']);
-        $this->assertSame(-75.0, $r['margin']);
-    }
-
-    /** Ssenari 3 — sıfır gəlir: sıfıra bölmə olmamalıdır. */
-    public function test_scenario_zero_revenue_never_divides_by_zero(): void
-    {
-        $this->expense(750);
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(0.0, $r['revenue']);
-        $this->assertSame(-750.0, $r['gross_profit']);
-        $this->assertNull($r['margin'], 'Gəlir 0 olanda marja null olmalıdır — 0% «zərərsiz» kimi oxunur.');
-        $this->assertFalse(is_nan((float) ($r['margin'] ?? 0)));
-        $this->assertFalse(is_infinite((float) ($r['margin'] ?? 0)));
-
-        // Statik düstur birbaşa da yoxlanılır — hər iki sərhəd.
-        $this->assertNull(ProfitabilityService::margin(0.0, -750.0));
-        $this->assertNull(ProfitabilityService::margin(0.0, 0.0));
-    }
-
-    /** Ssenari 4 — yalnız xərc, heç bir gəlir sətri yoxdur. */
-    public function test_scenario_cost_only_project(): void
-    {
-        $this->hours(10, 12.5);   // 125.00
-        $this->purchaseOrder(400); // 400.00
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(0.0, $r['revenue']);
-        $this->assertSame(525.0, $r['cost']);       // 125 + 400
-        $this->assertSame(-525.0, $r['gross_profit']);
-        $this->assertNull($r['margin']);
-    }
-
-    /** Ssenari 5 — qismən ödənilmiş: gəlirə YALNIZ `paid` ödəniş düşür. */
+    /** Qismən ödənilmiş layihə: «Daxil olan»a YALNIZ `paid` ödəniş düşür. */
     public function test_scenario_partially_paid_project_counts_only_collected_money(): void
     {
         $this->pay(4000, 'paid');
@@ -241,71 +175,17 @@ class FinanceQaTest extends TestCase
         $this->pay(2000, 'overdue', today()->subDays(5)->toDateString());
         $this->expense(1000);
 
-        $r = $this->svc()->forProject($this->project());
+        $month = $this->summary();
 
         // Yığılmış 4 000; gözləyən 6 000 və gecikmiş 2 000 gəlir deyil.
-        $this->assertSame(4000.0, $r['revenue']);
-        $this->assertSame(3000.0, $r['gross_profit']);
-        $this->assertSame(75.0, $r['margin']);
-    }
-
-    /**
-     * QA TAPINTI [ORTA] — ARXİVLƏNMİŞ LAYİHƏ HESABATI POZUR.
-     *
-     * `ProfitabilityWidget` cədvəli `status != archived` şərti ilə qurulur,
-     * `portfolio()['projected']` də arxivi çıxarır; LAKİN `collected`, `cost`
-     * və `gross_profit` arxivlənmiş layihənin pulunu saxlayır. Nəticədə
-     * yuxarıdakı kartlar aşağıdakı cədvəlin sətirlərinin cəmi ilə HEÇ VAXT
-     * üst-üstə düşmür və marja iki fərqli toplum üzərindən hesablanır.
-     */
-    public function test_archived_project_money_stays_in_the_cards_but_leaves_the_table(): void
-    {
-        $this->pay(9000);
-        $this->expense(1000);
-        $this->inStudio(fn () => $this->studio->project->forceFill([
-            'status' => ProjectStatus::Archived->value,
-            'budget_plan' => 20000,
-        ])->save());
-
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
-
-        // Arxivlənmiş layihənin pulu portfel kartlarında QALIR:
-        $this->assertSame(9000.0, $p['collected']);
-        $this->assertSame(1000.0, $p['cost']);
-        // …amma plan büdcəsi çıxarılır (20 000 gözlənilirdi, 0 gəlir):
-        $this->assertSame(0.0, $p['projected'], 'Plan büdcə arxivi çıxarır, yığılmış gəlir isə saxlayır.');
-
-        // Cədvəl sorğusu (widget ilə eyni) arxivlənmiş layihəni göstərmir:
-        $visible = $this->inStudio(fn () => Project::query()
-            ->where('status', '!=', ProjectStatus::Archived->value)
-            ->pluck('id')->all());
-        $this->assertNotContains($this->studio->project->id, $visible);
-
-        // Yəni kartdakı 9 000 ₼ gəlirin mənbəyi ekranda heç bir sətirdə yoxdur.
-        $tableRevenue = 0.0;
-        foreach ($visible as $id) {
-            $tableRevenue += $this->svc()->forProject(Project::find($id))['revenue'];
-        }
-        $this->assertSame(0.0, $tableRevenue);
-        $this->assertNotSame($p['collected'], $tableRevenue);
+        $this->assertSame(4000.0, $month['received']);
+        $this->assertSame(2000.0, $month['overdue']);
+        $this->assertSame(3000.0, $month['net']);
     }
 
     // =====================================================================
     // 2. SIFIRA BÖLMƏ VƏ NULL DƏYƏRLƏR
     // =====================================================================
-
-    /** Boş layihə — bütün sahələr 0/null, heç bir xəta yoxdur. */
-    public function test_empty_project_returns_zeroes_not_errors(): void
-    {
-        $r = $this->svc()->forProject($this->studio->otherProject);
-
-        $this->assertSame(0.0, $r['revenue']);
-        $this->assertSame(0.0, $r['cost']);
-        $this->assertSame(0.0, $r['gross_profit']);
-        $this->assertNull($r['margin']);
-        $this->assertSame(0, $r['uncosted_minutes']);
-        $this->assertSame(0.0, $r['projected_revenue']);
-    }
 
     /**
      * Qiyməti boş olan smeta sətri: baza NOT NULL ilə bloklayır, yəni hesabata
@@ -343,26 +223,6 @@ class FinanceQaTest extends TestCase
         // 2 × 150 = 300.00, ehtiyat 0, çatdırılma 0
         $this->assertSame('300.00', (string) $item->fresh()->total);
         $this->assertSame(300.0, $item->fresh()->totalWithDiscount());
-    }
-
-    /** Tarifsiz saatlar maya dəyərinə düşmür, amma hesabat bunu bildirir. */
-    public function test_uncosted_hours_are_flagged_not_hidden(): void
-    {
-        $this->pay(1000);
-        $visualizer = $this->studio->user('visualizer');
-        $visualizer->forceFill(['hourly_internal_cost' => 0])->save();
-        $this->inStudio(fn () => TimeEntry::create([
-            'user_id' => $visualizer->id,
-            'project_id' => $this->studio->project->id,
-            'duration_minutes' => 480,
-            'source' => 'manual',
-        ]));
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(0.0, $r['labor_cost']);
-        $this->assertSame(480, $r['uncosted_minutes'], '8 saat tarifsiz iş hesabatda bayraqlanmalıdır.');
-        $this->assertSame(100.0, $r['margin'], 'Tarifsiz saatlar marjanı 100% göstərir — ona görə bayraq vacibdir.');
     }
 
     // =====================================================================
@@ -421,30 +281,11 @@ class FinanceQaTest extends TestCase
         $this->expense(0.10);
         $this->expense(0.10);
 
-        $r = $this->svc()->forProject($this->project());
+        $month = $this->summary();
 
-        $this->assertSame(0.30, $r['revenue'], '0.10 + 0.20 tam 0.30 olmalıdır.');
-        $this->assertSame(0.30, $r['expenses'], '3 × 0.10 tam 0.30 olmalıdır.');
-        $this->assertSame(0.0, $r['gross_profit']);
-        $this->assertSame(0.0, $r['margin']);
-    }
-
-    /** Uzun ondalıqlı dəqiqə/tarif hesablaması ikinci onluğa yuvarlaqlaşır. */
-    public function test_labour_cost_rounds_to_two_decimals(): void
-    {
-        // 50 dəqiqə × 33.33 ₼/saat = 27.775 → 27.78
-        $designer = $this->studio->user('designer');
-        $designer->forceFill(['hourly_internal_cost' => 33.33])->save();
-        $this->inStudio(fn () => TimeEntry::create([
-            'user_id' => $designer->id,
-            'project_id' => $this->studio->project->id,
-            'duration_minutes' => 50,
-            'source' => 'manual',
-        ]));
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(27.78, $r['labor_cost']);
+        $this->assertSame(0.30, $month['received'], '0.10 + 0.20 tam 0.30 olmalıdır.');
+        $this->assertSame(0.30, $month['expenses'], '3 × 0.10 tam 0.30 olmalıdır.');
+        $this->assertSame(0.0, $month['net']);
     }
 
     // =====================================================================
@@ -501,7 +342,7 @@ class FinanceQaTest extends TestCase
 
         // Debitor borc kartı artıq yalnız uzlaşmış rəqəmləri görür:
         // 1 180 + 5 000 = 6 180.00
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
         $this->assertSame(6180.0, $p['receivable']);
     }
 
@@ -530,7 +371,7 @@ class FinanceQaTest extends TestCase
     {
         $this->invoice(['subtotal' => 5000, 'tax' => 0, 'total' => 5000, 'paid_amount' => 1500]);
 
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
 
         // 5 000 − 1 500 = 3 500.00
         $this->assertSame(3500.0, $p['receivable']);
@@ -568,14 +409,14 @@ class FinanceQaTest extends TestCase
         $this->assertSame(1, $this->inStudio(fn () => Invoice::count()),
             'Artıq ödənişli faktura yazılmamalıdır — bazada yalnız B qalır.');
         // …və borc tam görünür: 5 000 − 0 = 5 000.00 (əvvəl 3 000 göstərilirdi).
-        $this->assertSame(5000.0, $this->inStudio(fn () => $this->svc()->portfolio())['receivable']);
+        $this->assertSame(5000.0, $this->invoiceTotals()['receivable']);
 
         // Sərhəd: tam ödəniş (`paid == total`) icazəlidir və status «Ödənilib»
         // olduğu üçün debitor borca düşmür — B-nin 5 000-i olduğu kimi qalır.
         $this->invoice(['total' => 1000, 'paid_amount' => 1000, 'number' => 'A']);
 
         $this->assertSame(2, $this->inStudio(fn () => Invoice::count()));
-        $this->assertSame(5000.0, $this->inStudio(fn () => $this->svc()->portfolio())['receivable']);
+        $this->assertSame(5000.0, $this->invoiceTotals()['receivable']);
     }
 
     /**
@@ -621,7 +462,7 @@ class FinanceQaTest extends TestCase
         // Heç bir mənfi sətir bazaya düşmədi — yalnız ilk faktura var…
         $this->assertSame(1, $this->inStudio(fn () => Invoice::count()));
         // …və debitor borc 5 000.00 olaraq qalır (əvvəl 1 000-ə enirdi).
-        $this->assertSame(5000.0, $this->inStudio(fn () => $this->svc()->portfolio())['receivable']);
+        $this->assertSame(5000.0, $this->invoiceTotals()['receivable']);
     }
 
     /**
@@ -693,13 +534,14 @@ class FinanceQaTest extends TestCase
         // Rəqəmlə nəticə: debitor borca YALNIZ birinci faktura düşür —
         // 1 000 − 0 = 1 000.00 (gecikmiş artıq «Ödənilib», qaralama və ləğv
         // isə heç vaxt sayılmır).
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
         $this->assertSame(1000.0, $p['receivable']);
         $this->assertSame(0.0, $p['overdue'], 'Tam ödənilmiş faktura «Gecikmiş» kartından çıxdı.');
     }
 
     /**
-     * QA TAPINTI [ORTA] — «BU GÜN ÖDƏNİŞ TARİXİ» SUALINA İKİ FƏRQLİ CAVAB VAR.
+     * QA TAPINTI [ORTA] — «BU GÜN ÖDƏNİŞ TARİXİ» SUALINA İKİ FƏRQLİ CAVAB VAR — DÜZƏLDİLDİ
+     * (`Invoice::isOverdue()` indi `startOfDay()->lt(today())`; FinanceQaDeepTest).
      *
      * `Invoice::isOverdue()` (Invoice.php:72) `due_date->isPast()` yazır; tarix
      * cast-ı 00:00:00 verdiyi üçün BU GÜN ödəniş tarixi olan faktura günün
@@ -710,15 +552,17 @@ class FinanceQaTest extends TestCase
      * Gözlənilən: bir sərhəd. Faktiki: model «gecikib» deyir (true),
      * hesabat kartı 0.00 ₼ göstərir.
      */
-    public function test_invoice_due_today_is_overdue_for_the_model_but_not_for_the_report(): void
+    public function test_invoice_due_today_is_not_overdue_for_the_model_nor_for_the_report(): void
     {
         $this->travelTo(today()->setTime(14, 0));
 
         $invoice = $this->invoice(['total' => 2000, 'paid_amount' => 0, 'due_date' => today()]);
 
-        $this->assertTrue($invoice->fresh()->isOverdue(), 'Model: bu gün ödəniş tarixi = gecikmiş.');
+        // DÜZƏLDİLİB (QA2 maliyyə, 2026-10-22): model də hesabat ilə eyni sərhədi
+        // işlədir — bu gün ödəniş tarixi hələ gecikmə deyil.
+        $this->assertFalse($invoice->fresh()->isOverdue(), 'Model: bu gün ödəniş tarixi = hələ gecikmiş DEYİL.');
 
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
         $this->assertSame(0.0, $p['overdue'], 'Hesabat: bu gün ödəniş tarixi = gecikmiş DEYİL.');
         $this->assertSame(2000.0, $p['receivable']);
     }
@@ -728,7 +572,7 @@ class FinanceQaTest extends TestCase
     {
         $this->invoice(['total' => 2000, 'paid_amount' => 500, 'due_date' => today()->subDay()]);
 
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
 
         $this->assertSame(1500.0, $p['overdue'], '2 000 − 500 = 1 500 gecikmiş qalıq.');
     }
@@ -742,7 +586,7 @@ class FinanceQaTest extends TestCase
             'status' => InvoiceStatus::Cancelled->value,
         ]);
 
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
 
         $this->assertSame(0.0, $p['receivable']);
         $this->assertSame(0.0, $p['overdue']);
@@ -767,10 +611,10 @@ class FinanceQaTest extends TestCase
         $this->expense(100, ExpenseStatus::Approved, 'AZN');
         $this->expense(100, ExpenseStatus::Approved, 'USD');
 
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
+        $p = $this->invoiceTotals();
 
         $this->assertSame(2000.0, $p['receivable'], '1 000 AZN + 1 000 USD = 2 000 ₼ kimi göstərilir.');
-        $this->assertSame(200.0, $p['cost'], '100 AZN + 100 USD = 200 ₼ kimi göstərilir.');
+        $this->assertSame(200.0, $this->summary()['expenses'], '100 AZN + 100 USD = 200 ₼ kimi göstərilir.');
     }
 
     // =====================================================================
@@ -801,8 +645,7 @@ class FinanceQaTest extends TestCase
         $this->assertRejected(fn () => $this->pay(0), 'sıfırdan böyük olmalıdır');
 
         // Gəlir toxunulmadı: 1 000.00 (əvvəl 1 000 − 400 = 600 olurdu).
-        $r = $this->svc()->forProject($this->project());
-        $this->assertSame(1000.0, $r['revenue']);
+        $this->assertSame(1000.0, $this->summary()['received']);
 
         // Bazada yalnız iki sətir var: StudioWorld-ün 500 ₼ gözləyən avansı və
         // bu testin 1 000 ₼-lıq ödənilmiş sətri. Rədd edilənlər yazılmadı.
@@ -812,17 +655,15 @@ class FinanceQaTest extends TestCase
         ));
     }
 
-    /** Ödənilmiş ödəniş proqnoza DÜŞMÜR — proqnoz yalnız gözlənilən puldur. */
-    public function test_paid_payments_are_excluded_from_the_cash_forecast(): void
+    /** Ödənilmiş ödəniş «növbəti 30 gün» siyahısına DÜŞMÜR — yalnız gözlənilən pul. */
+    public function test_paid_payments_are_excluded_from_the_upcoming_list(): void
     {
         $this->pay(5000, 'paid');
         $this->pay(1000, 'pending', today()->addDays(10)->toDateString());
 
-        $f = $this->inStudio(fn () => $this->svc()->cashForecast());
-
         // StudioWorld özü 500 ₼ gözləyən avans yaradır (1 həftə sonra): 500 + 1 000
-        $this->assertSame(1500.0, $f['d30']);
-        $this->assertSame(0.0, $f['overdue'], '5 000 ₼ ödənilmiş pul proqnoza düşməməlidir.');
+        $this->assertSame(1500.0, $this->upcoming30());
+        $this->assertSame(0.0, $this->summary()['overdue'], '5 000 ₼ ödənilmiş pul gecikmiş sayılmamalıdır.');
     }
 
     /** Keçmiş plan tarixli gözləyən ödəniş «gecikmiş» səbətindədir. */
@@ -830,33 +671,27 @@ class FinanceQaTest extends TestCase
     {
         $this->pay(700, 'pending', today()->subDay()->toDateString());
 
-        $f = $this->inStudio(fn () => $this->svc()->cashForecast());
-
-        $this->assertSame(700.0, $f['overdue']);
-        $this->assertSame(500.0, $f['d30'], 'StudioWorld-ün 500 ₼ avansı yerində qalır.');
+        $this->assertSame(700.0, $this->summary()['overdue']);
+        $this->assertSame(500.0, $this->upcoming30(), 'StudioWorld-ün 500 ₼ avansı yerində qalır.');
     }
 
     /**
-     * QA TAPINTI [ORTA] — ÖDƏNİŞ TARİXİ BU GÜN OLAN PUL «GECİKMİŞ» SAYILMIR,
-     * statusu `overdue` olsa belə 30 günlük səbətə düşür.
-     *
-     * `cashForecast()` səbəti YALNIZ tarixlə seçir (ProfitabilityService.php:197),
-     * statusa baxmır. Ssenari: statusu «Gecikib», plan tarixi bu gün, 900 ₼.
-     * Gözlənilən: «Gecikmiş» kartı 900.00. Faktiki: «30 gün» kartı 900.00,
-     * «Gecikmiş» 0.00.
+     * Ödəniş tarixi BU GÜN olan pul hələ gecikməyib — əl ilə «Gecikib» yazılsa
+     * belə. 2026-10-22-dən status tarixdən çıxarılır
+     * (`Payment::syncStatusWithDates()`), ona görə saxlanmada «Gözlənilir»
+     * olur və hesabatla status arasında ziddiyyət qalmır.
      */
-    public function test_payment_due_today_is_forecast_as_upcoming_even_when_marked_overdue(): void
+    public function test_payment_due_today_is_upcoming_and_its_status_is_corrected(): void
     {
-        $this->pay(900, 'overdue', today()->toDateString());
+        $payment = $this->pay(900, 'overdue', today()->toDateString());
 
-        $f = $this->inStudio(fn () => $this->svc()->cashForecast());
-
-        $this->assertSame(0.0, $f['overdue'], 'Statusu «Gecikib» olan ödəniş gecikmiş səbətinə düşmədi.');
-        $this->assertSame(1400.0, $f['d30'], '900 ₼ «gecikmiş» pul 500 ₼ avansla birlikdə «30 gün» kartına yazıldı.');
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+        $this->assertSame(0.0, $this->summary()['overdue']);
+        $this->assertSame(1400.0, $this->upcoming30(), '900 ₼ bu gün gözlənilir, 500 ₼ avansla birlikdə.');
     }
 
-    /** Səbət sərhədləri: 30 / 31 / 60 / 61 / 90 / 91 gün. */
-    public function test_cash_forecast_bucket_boundaries(): void
+    /** «Növbəti 30 gün» sərhədi: 30-cu gün daxil, 31-ci gün xaric; tarixsiz ayrıca. */
+    public function test_upcoming_window_boundaries(): void
     {
         $this->pay(10, 'pending', today()->addDays(30)->toDateString());
         $this->pay(20, 'pending', today()->addDays(31)->toDateString());
@@ -866,69 +701,18 @@ class FinanceQaTest extends TestCase
         $this->pay(60, 'pending', today()->addDays(91)->toDateString());
         $this->pay(70, 'pending', null);
 
-        $f = $this->inStudio(fn () => $this->svc()->cashForecast());
+        // «Növbəti 30 gün» = bu gün … +30 gün (daxil): 10 + StudioWorld-ün 500 ₼ avansı.
+        $this->assertSame(510.0, $this->upcoming30());
+        $this->assertSame(70.0, $this->inStudio(fn () => app(FinanceSummary::class)->undatedUnpaidTotal()), 'Tarixsiz ödəniş itməməlidir.');
 
-        $this->assertSame(510.0, $f['d30']);  // 30 gün + StudioWorld-ün 500 ₼ avansı
-        $this->assertSame(50.0, $f['d60']);   // 31 + 60
-        $this->assertSame(90.0, $f['d90']);   // 61 + 90
-        $this->assertSame(60.0, $f['later']); // 91
-        $this->assertSame(70.0, $f['undated'], 'Tarixsiz ödəniş proqnozdan düşməməlidir.');
-
-        // Səbətlərin cəmi bütün gözlənilən pula bərabərdir: 500+10+20+30+40+50+60+70 = 780
-        $this->assertSame(780.0, array_sum($f), 'Səbətlərin cəmi gözlənilən bütün pula bərabər olmalıdır.');
+        // Ödənilməmiş bütün pul: 500+10+20+30+40+50+60+70 = 780
+        $unpaid = $this->inStudio(fn () => (float) FinanceSummary::unpaidPayments()->sum('amount'));
+        $this->assertSame(780.0, $unpaid);
     }
 
     // =====================================================================
     // 6. BÜDCƏ (PLAN) vs FAKT
     // =====================================================================
-
-    /**
-     * QA TAPINTI [CİDDİ] — «BÜDCƏ (FAKT)» HEÇ NƏDƏN HESABLANMIR.
-     *
-     * `projects.budget_fact` yalnız `ProjectResource.php:124`-dəki əl ilə
-     * doldurulan inputdur; nə `Expense`, nə `PurchaseOrder`, nə `TimeEntry`
-     * observeri onu yeniləmir (`budget_fact` app/ altında yalnız 3 yerdə
-     * görünür və heç birində hesablanmır).
-     *
-     * Nəticə: `RunAutomationTick::budgetOverrunAlerts()` (rule-30,
-     * RunAutomationTick.php:282 `whereColumn('budget_fact','>','budget_plan')`)
-     * REAL xərcləmədən heç vaxt işə düşmür.
-     *
-     * Ssenari: plan 1 000 ₼, faktiki xərc 3 500 ₼ (xərc + satınalma).
-     * Gözlənilən: büdcə aşımı (fakt 3 500 > plan 1 000).
-     * Faktiki: `budget_fact` = null → aşım aşkarlanmır.
-     */
-    public function test_budget_fact_is_never_recalculated_from_real_spending(): void
-    {
-        $this->inStudio(fn () => $this->studio->project->forceFill(['budget_plan' => 1000])->save());
-
-        $this->expense(1500);
-        $this->purchaseOrder(2000);
-
-        $project = $this->project();
-        $r = $this->svc()->forProject($project);
-
-        // Faktiki xərcləmə hesabatda var:
-        $this->assertSame(3500.0, $r['cost'], 'Real xərc 1 500 + 2 000 = 3 500.');
-        // …amma büdcə (fakt) sahəsi toxunulmamış qalır:
-        $this->assertNull($project->budget_fact, '«Büdcə (fakt)» əl ilə doldurulan sahədir, xərcdən hesablanmır.');
-
-        // Rule-30 sorğusu ilə eyni şərt — heç bir layihə tapılmır:
-        $overrun = $this->inStudio(fn () => Project::query()
-            ->whereNotNull('budget_plan')->where('budget_plan', '>', 0)
-            ->whereColumn('budget_fact', '>', 'budget_plan')->count());
-        $this->assertSame(0, $overrun, 'Büdcəsi 3.5 dəfə aşılmış layihə aşım siyahısına düşmür.');
-    }
-
-    /** Plan büdcə hesabatda `projected_revenue` kimi düzgün görünür. */
-    public function test_budget_plan_feeds_projected_revenue(): void
-    {
-        $this->inStudio(fn () => $this->studio->project->forceFill(['budget_plan' => 12500.50])->save());
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(12500.50, $r['projected_revenue']);
-    }
 
     /** Smeta planı ilə faktiki ödənişin fərqi — borc düsturu. */
     public function test_project_debt_equals_approved_scope_minus_collected(): void
@@ -987,33 +771,6 @@ class FinanceQaTest extends TestCase
         $this->assertStringContainsString('1000.00', end($lines), 'İxracın cəm sətri 700 + 300 = 1 000.00 olmalıdır.');
     }
 
-    /** Komplektasiya ixracı: eyni qorumalar + endirimli cəm sətirləri. */
-    public function test_procurement_csv_export_is_safe_and_totals_correctly(): void
-    {
-        $this->inStudio(function (): void {
-            $this->studio->procurementItem->forceFill(['visible_to_client' => true])->save();
-            $this->studio->project->procurementItems()->create([
-                'name' => '@SUM(A1:A9)', 'qty' => 2, 'price' => 400,
-                'discount_percent' => 25, 'purchase_status' => 'planned',
-                'visible_to_client' => true,
-            ]);
-        });
-
-        $response = $this->actingAs($this->studio->portalUser, 'customer')
-            ->get(route('portal.procurement.export', $this->studio->project));
-
-        $response->assertOk();
-        $csv = $response->streamedContent();
-
-        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
-        $this->assertStringContainsString("'@SUM(A1:A9)", $csv, 'Düstur xanası qorunmalıdır.');
-
-        // Divan 1 × 1 200 = 1 200.00 ; yeni sətir 2 × 400 = 800.00 → endirimsiz 2 000.00
-        // Endirimlə: 1 200 + (800 − 25%) = 1 200 + 600 = 1 800.00
-        $this->assertStringContainsString('"Endirimdən əvvəl";2000.00', $csv);
-        $this->assertStringContainsString(';Endirimlə;1800.00', $csv);
-    }
-
     /**
      * QA TAPINTI [KİÇİK] — MƏNFİ MƏBLƏĞ İXRACDA MƏTNƏ ÇEVRİLİR.
      *
@@ -1029,102 +786,11 @@ class FinanceQaTest extends TestCase
         $this->assertSame('150.00', Csv::cell('150.00'));
     }
 
-    /**
-     * QA TAPINTI [ORTA] — RENTABELLİK HESABATININ İXRACI YOXDUR.
-     *
-     * `Csv::` bütün `app/` boyu YALNIZ iki yerdə istifadə olunur
-     * (Portal/EstimateController, Portal/ProcurementController). Rəhbərin əsas
-     * maliyyə ekranı (`Filament/Pages/Profitability.php`) heç bir ixrac düyməsi
-     * vermir — rəqəmləri mühasibə ötürmək üçün ekrandan köçürmək lazımdır.
-     */
-    public function test_the_profitability_report_has_no_export_at_all(): void
-    {
-        $page = file_get_contents(app_path('Filament/Pages/Profitability.php'));
-        $widget = file_get_contents(app_path('Filament/Widgets/ProfitabilityWidget.php'));
-
-        $this->assertStringNotContainsString('Csv', $page);
-        $this->assertStringNotContainsString('Export', $page);
-        $this->assertStringNotContainsString('Csv', $widget);
-        $this->assertStringNotContainsString('ExportAction', $widget,
-            'Rentabellik cədvəlində ixrac düyməsi yoxdur.');
-    }
-
     // =====================================================================
-    // 8. TENANT İZOLYASİYASI — RƏQƏMLƏRDƏ
+    // 9. OFİS XƏRCLƏRİ — STATUS FİLTRİ
     // =====================================================================
 
-    /** İkinci studiyanın pulu birincinin portfelinə, proqnozuna qarışmır. */
-    public function test_a_second_studios_money_never_enters_the_first_studios_report(): void
-    {
-        $beta = StudioWorld::make('beta');
-
-        app(TenantContext::class)->actingAs($beta->tenant->id, function () use ($beta): void {
-            $beta->project->payments()->create([
-                'title' => 'Beta ödəniş', 'amount' => 77777, 'status' => 'paid', 'paid_at' => now(),
-            ]);
-            $beta->project->payments()->create([
-                'title' => 'Beta gözləyən', 'amount' => 55555, 'status' => 'pending',
-                'due_date' => today()->addDays(5),
-            ]);
-            Expense::create([
-                'project_id' => $beta->project->id, 'category' => 'material',
-                'amount' => 8888, 'date' => today(), 'status' => 'approved',
-            ]);
-            Invoice::create([
-                'project_id' => $beta->project->id, 'client_id' => $beta->client->id,
-                'number' => 'BETA-1', 'total' => 44444, 'paid_amount' => 0,
-                'status' => 'sent', 'issue_date' => today(), 'due_date' => today()->subDays(9),
-            ]);
-        });
-
-        // Alfa studiyasının öz rəqəmləri:
-        $this->pay(1000);
-        $this->pay(250, 'pending', today()->addDays(3)->toDateString());
-        $this->expense(400);
-        $this->invoice(['total' => 600, 'paid_amount' => 0, 'due_date' => today()->subDays(2)]);
-
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
-        $f = $this->inStudio(fn () => $this->svc()->cashForecast());
-
-        $this->assertSame(1000.0, $p['collected'], 'Beta studiyasının 77 777 ₼-i alfa portfelinə düşdü.');
-        $this->assertSame(400.0, $p['cost'], 'Beta xərci alfa maya dəyərinə düşdü.');
-        $this->assertSame(600.0, $p['receivable'], 'Beta fakturası alfa debitor borcuna düşdü.');
-        $this->assertSame(600.0, $p['overdue']);
-        // 250 (bu test) + 500 (StudioWorld avansı) = 750; beta-nın 55 555-i yoxdur.
-        $this->assertSame(750.0, $f['d30'], 'Beta gözləyən ödənişi alfa proqnozuna düşdü.');
-
-        // Əks istiqamət: beta öz rəqəmlərini görür, alfa-nınkını yox.
-        $betaPortfolio = app(TenantContext::class)->actingAs($beta->tenant->id, fn () => $this->svc()->portfolio());
-        $this->assertSame(77777.0, $betaPortfolio['collected']);
-        $this->assertSame(8888.0, $betaPortfolio['cost']);
-    }
-
-    /** Layihə səviyyəsində də sızma yoxdur. */
-    public function test_per_project_profitability_is_tenant_scoped(): void
-    {
-        $beta = StudioWorld::make('beta2');
-
-        app(TenantContext::class)->actingAs($beta->tenant->id, fn () => $beta->project->payments()->create([
-            'title' => 'Beta', 'amount' => 31337, 'status' => 'paid', 'paid_at' => now(),
-        ]));
-
-        $this->pay(120);
-
-        $alpha = $this->svc()->forProject($this->project());
-        $this->assertSame(120.0, $alpha['revenue']);
-
-        $betaResult = app(TenantContext::class)->actingAs(
-            $beta->tenant->id,
-            fn () => (new ProfitabilityService)->forProject($beta->project)
-        );
-        $this->assertSame(31337.0, $betaResult['revenue']);
-    }
-
-    // =====================================================================
-    // 9. MAYA DƏYƏRİ SƏBƏTLƏRİ — STATUS FİLTRLƏRİ
-    // =====================================================================
-
-    /** Rədd edilmiş xərc maya dəyərinə düşmür; qalan üç status düşür. */
+    /** Rədd edilmiş xərc «Ofis xərcləri»nə düşmür; qalan üç status düşür. */
     public function test_expense_status_filter_matches_the_documented_rule(): void
     {
         $this->expense(100, ExpenseStatus::Pending);
@@ -1132,92 +798,7 @@ class FinanceQaTest extends TestCase
         $this->expense(400, ExpenseStatus::Paid);
         $this->expense(800, ExpenseStatus::Rejected);
 
-        $r = $this->svc()->forProject($this->project());
-
         // 100 + 200 + 400 = 700.00 ; rədd edilən 800 sayılmır
-        $this->assertSame(700.0, $r['expenses']);
-    }
-
-    /** Qaralama və ləğv edilmiş satınalma sifarişi maya dəyəri deyil. */
-    public function test_purchase_order_status_filter_matches_the_documented_rule(): void
-    {
-        $this->purchaseOrder(1000, 0, PurchaseOrderStatus::Draft->value);
-        $this->purchaseOrder(2000, 0, PurchaseOrderStatus::Ordered->value);
-        $this->purchaseOrder(3000, 0, PurchaseOrderStatus::Received->value);
-        $this->purchaseOrder(4000, 0, PurchaseOrderStatus::Cancelled->value);
-
-        $r = $this->svc()->forProject($this->project());
-
-        // 2 000 + 3 000 = 5 000.00
-        $this->assertSame(5000.0, $r['purchases']);
-    }
-
-    /**
-     * Müştəriyə fakturalanmış, amma maya dəyəri yazılmamış komplektasiya
-     * bayraqlanır — «pulsuz mebel» marjası.
-     */
-    public function test_billed_procurement_with_no_recorded_cost_is_flagged(): void
-    {
-        $this->pay(5000);
-        $this->inStudio(fn () => $this->studio->procurementItem
-            ->forceFill(['approval_status' => 'approved'])->save());
-
-        $r = $this->svc()->forProject($this->project());
-
-        // Divan 1 × 1 200 = 1 200.00 müştəriyə gedib, xərc kimi heç nə yoxdur.
-        $this->assertSame(1200.0, $r['uncosted_procurement']);
-        $this->assertSame(100.0, $r['margin'], 'Maya dəyəri yazılmadığı üçün marja 100% görünür — bayraq bunu üzə çıxarır.');
-    }
-
-    /**
-     * QA TAPINTI [ORTA] — `uncosted_procurement` BİR QƏPİK XƏRC GÖRƏN KİMİ SÖNÜR.
-     *
-     * Şərt `$purchases > 0 || $expenses > 0` (ProfitabilityService.php:70) —
-     * yəni layihədə 1 ₼-lıq taksi xərci olsa, 1 200 ₼-lıq fakturalanmış
-     * mebelin maya dəyərsiz qaldığı barədə xəbərdarlıq tam itir.
-     *
-     * Gözlənilən: xəbərdarlıq qalır (1 ₼ 1 200 ₼-ı örtmür).
-     * Faktiki: 0.00 — bayraq sönür.
-     */
-    public function test_one_manat_of_expense_silences_the_uncosted_procurement_warning(): void
-    {
-        $this->pay(5000);
-        $this->inStudio(fn () => $this->studio->procurementItem
-            ->forceFill(['approval_status' => 'approved'])->save());
-        $this->expense(1);
-
-        $r = $this->svc()->forProject($this->project());
-
-        $this->assertSame(0.0, $r['uncosted_procurement'],
-            '1 ₼ xərc 1 200 ₼-lıq maya dəyərsiz komplektasiya xəbərdarlığını söndürdü.');
-    }
-
-    /**
-     * QA TAPINTI [ORTA] — LAYİHƏSİZ (ÜMUMSTUDİYA) XƏRC CƏDVƏLDƏ GÖRÜNMÜR.
-     *
-     * `portfolio()` `project_id IS NULL` xərcləri qəsdən sayır (ofis icarəsi),
-     * `ProfitabilityWidget` cədvəli isə yalnız layihə sətirlərindən ibarətdir.
-     * Ona görə kartdakı «Xərc» rəqəmi cədvəl sətirlərinin cəmindən böyükdür və
-     * ekranda bu fərqin izahı yoxdur (kartın alt yazısı yalnız «bütün dövr»
-     * deyir, «+ layihəsiz xərclər» demir).
-     *
-     * Ssenari: layihə xərci 300 ₼ + ofis icarəsi 2 000 ₼.
-     * Cədvəl cəmi: 300.00 ; Kart: 2 300.00 — fərq 2 000.00 izahsızdır.
-     */
-    public function test_overhead_expenses_appear_in_the_card_but_not_in_the_table(): void
-    {
-        $this->expense(300);
-        $this->inStudio(fn () => Expense::create([
-            'project_id' => null, 'category' => 'other', 'vendor' => 'Ofis',
-            'amount' => 2000, 'date' => today(), 'status' => 'approved',
-        ]));
-
-        $p = $this->inStudio(fn () => $this->svc()->portfolio());
-        $tableCost = $this->svc()->forProject($this->project())['cost']
-            + $this->svc()->forProject($this->studio->otherProject)['cost'];
-
-        $this->assertSame(2300.0, $p['cost'], 'Kart: 300 + 2 000 = 2 300.00');
-        $this->assertSame(300.0, $tableCost, 'Cədvəl: yalnız 300.00');
-        $this->assertNotSame($p['cost'], $tableCost, 'İki rəqəm arasındakı 2 000 ₼ fərq ekranda izah olunmur.');
+        $this->assertSame(700.0, $this->summary()['expenses']);
     }
 }

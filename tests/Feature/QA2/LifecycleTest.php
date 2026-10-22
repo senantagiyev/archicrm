@@ -9,12 +9,12 @@ use App\Enums\StageStatus;
 use App\Enums\TaskStatus;
 use App\Exceptions\RowVersionConflictException;
 use App\Filament\Pages\Attention;
-use App\Filament\Pages\TaskPlanner;
-use App\Filament\Resources\ClientResource;
 use App\Filament\Resources\LeadResource;
 use App\Filament\Resources\ProjectResource;
 use App\Filament\Resources\ProjectResource\RelationManagers\StagesRelationManager;
 use App\Filament\Resources\TaskResource;
+use App\Filament\Resources\TaskResource\Pages\CreateTask;
+use App\Filament\Resources\TaskResource\Pages\ListTasks;
 use App\Filament\Widgets\MyTasksWidget;
 use App\Models\BudgetLine;
 use App\Models\Client;
@@ -29,7 +29,6 @@ use App\Models\User;
 use App\Services\Projects\ReadinessService;
 use App\Services\Stages\StageTemplateService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\RoleSeeder;
 use Database\Seeders\StageTemplateSeeder;
 use Filament\Facades\Filament;
@@ -67,7 +66,6 @@ class LifecycleTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -77,22 +75,19 @@ class LifecycleTest extends TestCase
 
     private function project(string $name, array $attributes = []): Project
     {
-        return app(TenantContext::class)->actingAs(
-            $this->alfa->tenant->id,
-            fn () => Project::create(array_merge([
-                'client_id' => $this->alfa->client->id,
-                'name' => $name,
-                'type' => 'apartment',
-                'status' => ProjectStatus::Active->value,
-                'manager_user_id' => $this->alfa->user('project_manager')->id,
-            ], $attributes)),
+        return value(fn () => Project::create(array_merge([
+            'client_id' => $this->alfa->client->id,
+            'name' => $name,
+            'type' => 'apartment',
+            'status' => ProjectStatus::Active->value,
+            'manager_user_id' => $this->alfa->user('project_manager')->id,
+        ], $attributes)),
         );
     }
 
-    /** Mərhələ həmişə layihənin studiyası kontekstində yaradılır — `tenant_id` düşsün. */
     private function stage(Project $project, string $name, int $weight, int $position, StageStatus $status = StageStatus::InProgress): Stage
     {
-        return app(TenantContext::class)->actingAs($project->tenant_id, fn () => $project->stages()->create([
+        return value(fn () => $project->stages()->create([
             'name' => $name,
             'position' => $position,
             'weight' => $weight,
@@ -102,7 +97,7 @@ class LifecycleTest extends TestCase
 
     private function task(Stage $stage, string $title, TaskStatus $status = TaskStatus::Todo): Task
     {
-        return app(TenantContext::class)->actingAs($stage->tenant_id, fn () => Task::create([
+        return value(fn () => Task::create([
             'project_id' => $stage->project_id,
             'stage_id' => $stage->id,
             'title' => $title,
@@ -113,7 +108,7 @@ class LifecycleTest extends TestCase
     /** Tapşırıq istənilən layihədə — layihənin studiyası kontekstində yaradılır. */
     private function taskIn(Project $project, string $title, array $attributes = []): Task
     {
-        return app(TenantContext::class)->actingAs($project->tenant_id, function () use ($project, $title, $attributes) {
+        return value(function () use ($project, $title, $attributes) {
             $stage = Stage::firstOrCreate(
                 ['project_id' => $project->id, 'position' => 1],
                 ['name' => 'Eskiz', 'weight' => 1, 'status' => StageStatus::InProgress->value],
@@ -130,7 +125,6 @@ class LifecycleTest extends TestCase
 
     private function enterStudio(StudioWorld $world): void
     {
-        app(TenantContext::class)->set($world->tenant->id);
         Filament::setTenant(null, true);
     }
 
@@ -146,7 +140,7 @@ class LifecycleTest extends TestCase
     /** @return array<int, string> */
     private function plannerTitles(): array
     {
-        $planner = Livewire::test(TaskPlanner::class)->instance();
+        $planner = Livewire::test(ListTasks::class)->instance();
 
         return collect($planner->getGroupedTasks())
             ->flatMap(fn ($tasks) => $tasks->pluck('title'))
@@ -534,44 +528,6 @@ class LifecycleTest extends TestCase
     }
 
     /**
-     * SAHİBİN ƏSAS QORXUSU: studiya A-nın tapşırığı studiya B-də heç bir yolla
-     * görünməməlidir. Burada B studiyasının SAHİBKARI ilə yoxlanılır — matrisdə
-     * onun heç bir «öz layihələri» məhdudiyyəti yoxdur, yəni tək qoruma
-     * tenant skopudur.
-     */
-    public function test_cross_studio_tasks_are_invisible_even_to_the_other_owner(): void
-    {
-        $beta = StudioWorld::make('beta');
-
-        $alfaTask = $this->taskIn($this->alfa->project, 'Alfa məxfi tapşırığı', [
-            'deadline' => today()->subWeek(),
-            'assignee_user_id' => $this->alfa->user('designer')->id,
-        ]);
-
-        $this->enterStudio($beta);
-        $this->actingAs($beta->user('owner'));
-        AccessMatrix::flushCache();
-
-        $this->assertNotContains(
-            $alfaTask->title,
-            TaskResource::getEloquentQuery()->pluck('title')->all(),
-            'Başqa studiyanın tapşırığı TaskResource-da görünməməlidir.'
-        );
-        $this->assertNotContains($alfaTask->title, $this->plannerTitles(), 'TaskPlanner studiyalar arası sızdırmamalıdır.');
-        $this->assertSame(0, $this->attentionBlock('tasks')['count'], 'Beta studiyasının gecikmiş tapşırığı yoxdur.');
-
-        // Layihə və müştəri siyahıları da eyni qorumadadır.
-        $this->assertNotContains(
-            $this->alfa->project->name,
-            ProjectResource::getEloquentQuery()->pluck('name')->all(),
-        );
-        $this->assertNotContains(
-            $this->alfa->client->name,
-            ClientResource::getEloquentQuery()->pluck('name')->all(),
-        );
-    }
-
-    /**
      * QA TAPINTI: SİLİNMİŞ layihənin tapşırıqları `TaskResource` siyahısında
      * qalırdı. Layihə soft-delete olunur, tapşırıq isə yox — MyTasksWidget,
      * TaskPlanner, Attention və Calendar hamısı `whereHas('project')` ilə
@@ -619,9 +575,9 @@ class LifecycleTest extends TestCase
         $this->asStaff('designer');
 
         // 1) Seçim siyahısı yad layihəni sadalamır.
-        $options = Livewire::test(TaskPlanner::class)
-            ->instance()
-            ->getVisibleProjectOptions();
+        // «Tapşırıq planı» modalı yoxdur (2026-10-22: plan «Tapşırıqlar»a
+        // birləşdi) — yaratma TaskResource formasındandır.
+        $options = TaskResource::visibleProjectOptions();
 
         $this->assertArrayHasKey($this->alfa->project->id, $options, 'Üzv olduğu layihə seçilə bilməlidir.');
         $this->assertArrayNotHasKey(
@@ -631,23 +587,24 @@ class LifecycleTest extends TestCase
         );
 
         // 2) Payload-la birbaşa yazmaq da bağlıdır.
-        $foreignStage = app(TenantContext::class)->actingAs(
-            $this->alfa->tenant->id,
-            fn () => Stage::firstOrCreate(
-                ['project_id' => $this->alfa->otherProject->id, 'position' => 1],
-                ['name' => 'Yad mərhələ', 'weight' => 1, 'status' => StageStatus::InProgress->value],
-            ),
+        $foreignStage = value(fn () => Stage::firstOrCreate(
+            ['project_id' => $this->alfa->otherProject->id, 'position' => 1],
+            ['name' => 'Yad mərhələ', 'weight' => 1, 'status' => StageStatus::InProgress->value],
+        ),
         );
 
-        try {
-            Livewire::test(TaskPlanner::class)->callAction('newTask', [
+        $designer = $this->alfa->user('designer');
+
+        Livewire::test(CreateTask::class)
+            ->fillForm([
                 'title' => 'Yad layihəyə sızan tapşırıq',
                 'project_id' => $this->alfa->otherProject->id,
                 'stage_id' => $foreignStage->id,
-            ]);
-        } catch (\Throwable $e) {
-            // 403/404 gözlənilir — vacib olan sətrin yaranmamasıdır.
-        }
+                'assignee_user_id' => $designer->id,
+                'deadline' => now()->addWeek()->toDateString(),
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['project_id']);
 
         $this->assertNull(
             Task::where('title', 'Yad layihəyə sızan tapşırıq')->first(),
@@ -655,13 +612,16 @@ class LifecycleTest extends TestCase
         );
 
         // Öz layihəsinə yazmaq isə pozulmamalıdır.
-        Livewire::test(TaskPlanner::class)
-            ->callAction('newTask', [
+        Livewire::test(CreateTask::class)
+            ->fillForm([
                 'title' => 'Öz layihəmə tapşırıq',
                 'project_id' => $this->alfa->project->id,
                 'stage_id' => $this->alfa->stage->id,
+                'assignee_user_id' => $designer->id,
+                'deadline' => now()->addWeek()->toDateString(),
             ])
-            ->assertHasNoActionErrors();
+            ->call('create')
+            ->assertHasNoFormErrors();
 
         $this->assertNotNull(Task::where('title', 'Öz layihəmə tapşırıq')->first());
     }
@@ -733,43 +693,6 @@ class LifecycleTest extends TestCase
         $this->assertSame(0, app(Attention::class)->blocks()[2]['count'], 'Silinmiş layihə sayılmamalıdır.');
     }
 
-    /**
-     * `tenant_id`-si NULL olan tapşırıq (köhnə məlumat, CLI/queue ilə yaradılmış
-     * sətir) ekranı QIRMAMALIDIR. O, studiya skopuna düşmür — yəni studiyada
-     * oturan adam onu görmür — amma bu, səssiz itki deyil, qəsdən seçimdir:
-     * sahibsiz sətir heç bir studiyaya aid edilə bilməz. Vacib olan budur ki,
-     * ekran istisna atmır və sayğac düzgün qalır.
-     */
-    public function test_a_task_without_a_tenant_neither_crashes_nor_leaks(): void
-    {
-        // Tenant konteksti olmadan yaradılır → `tenant_id` NULL qalır.
-        $orphan = Task::create([
-            'project_id' => $this->alfa->project->id,
-            'stage_id' => $this->alfa->stage->id,
-            'title' => 'Sahibsiz tapşırıq',
-            'status' => TaskStatus::Todo->value,
-            'deadline' => today()->subWeek(),
-        ]);
-        $this->assertNull($orphan->tenant_id, 'Test öncəsi şərt: sətir sahibsizdir.');
-
-        $this->enterStudio($this->alfa);
-        $this->actingAs($this->alfa->user('owner'));
-        AccessMatrix::flushCache();
-
-        // Ekran işləyir (istisna yoxdur) və sahibsiz sətri göstərmir.
-        $block = $this->attentionBlock('tasks');
-        $this->assertSame(0, $block['count'], 'Sahibsiz sətir studiyanın sayğacına düşməməlidir.');
-        $this->assertNotContains(
-            $orphan->title,
-            TaskResource::getEloquentQuery()->pluck('title')->all(),
-        );
-
-        // Studiya kontekstindən kənarda (CLI, növbə, admin əmri) sətir görünür —
-        // yəni məlumat itmir, yalnız izolyasiya olunur.
-        app(TenantContext::class)->set(null);
-        $this->assertNotNull(Task::find($orphan->id));
-    }
-
     // =====================================================================
     // 5. LİD → MÜŞTƏRİ → LAYİHƏ
     // =====================================================================
@@ -777,7 +700,7 @@ class LifecycleTest extends TestCase
     /** Konversiya bir dəfə işləyir: ikinci çağırış yeni müştəri yaratmır. */
     public function test_converting_a_lead_twice_creates_only_one_client(): void
     {
-        $lead = app(TenantContext::class)->actingAs($this->alfa->tenant->id, fn () => Lead::create([
+        $lead = value(fn () => Lead::create([
             'first_name' => 'Elçin',
             'last_name' => 'Məmmədov',
             'phone' => '+994501112233',
@@ -808,7 +731,7 @@ class LifecycleTest extends TestCase
     /** Layihə yaranan müştəriyə bağlanır və hazırlıq dövrü oradan başlayır. */
     public function test_the_converted_client_carries_into_a_project(): void
     {
-        $lead = app(TenantContext::class)->actingAs($this->alfa->tenant->id, fn () => Lead::create([
+        $lead = value(fn () => Lead::create([
             'first_name' => 'Nigar',
             'last_name' => 'Əliyeva',
             'lead_source' => 'tiktok-reklam',
@@ -824,7 +747,6 @@ class LifecycleTest extends TestCase
 
         $project = $this->project('Konversiya layihəsi', ['client_id' => $client->id]);
         $this->assertSame($client->id, $project->client_id);
-        $this->assertSame($this->alfa->tenant->id, $project->tenant_id, 'Layihə lidin studiyasına yazılır.');
     }
 
     /** Arxivlənmiş (soft-delete edilmiş) müştəri heç bir ekranı qırmır. */

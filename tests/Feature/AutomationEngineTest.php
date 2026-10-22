@@ -59,7 +59,8 @@ class AutomationEngineTest extends TestCase
     {
         $this->seed(AutomationRuleSeeder::class);
 
-        $this->assertSame(41, AutomationRule::count());
+        // 41 qayda − «Satınalma»/«Vaxt uçotu» ilə silinən rule-23, rule-24, rule-31.
+        $this->assertSame(38, AutomationRule::count());
         // Re-seeding preserves an admin's toggle.
         AutomationRule::where('code', 'rule-9')->update(['enabled' => false]);
         $this->seed(AutomationRuleSeeder::class);

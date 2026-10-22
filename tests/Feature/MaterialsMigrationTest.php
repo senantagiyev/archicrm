@@ -10,7 +10,6 @@ use App\Models\ProjectFile;
 use App\Services\Approvals\ApprovalService;
 use App\Services\Design\DeliverableService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +44,6 @@ class MaterialsMigrationTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -53,7 +51,7 @@ class MaterialsMigrationTest extends TestCase
 
     public function test_files_and_non_accounting_documents_become_one_version_materials_idempotently(): void
     {
-        $drawing = $this->inTenant(fn () => Document::create([
+        $drawing = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->project->id,
             'type' => DocumentType::Drawing->value,
             'title' => 'İşçi çertyojlar',
@@ -65,7 +63,7 @@ class MaterialsMigrationTest extends TestCase
             'visible_to_client' => true,
         ]));
 
-        $clientUpload = $this->inTenant(fn () => ProjectFile::create([
+        $clientUpload = $this->inStudio(fn () => ProjectFile::create([
             'project_id' => $this->studio->project->id,
             'category' => 'image',
             'visibility' => FileVisibility::ClientUploaded->value,
@@ -92,7 +90,6 @@ class MaterialsMigrationTest extends TestCase
         $material = Deliverable::withoutGlobalScopes()->with('currentVersion')->find($shared->migrated_deliverable_id);
         $this->assertSame('Paylaşılan cizgi', $material->title);
         $this->assertSame('layout', $material->type->value);
-        $this->assertSame($this->studio->tenant->id, $material->tenant_id);
         $this->assertSame($material->current_version_id, $material->published_version_id, 'Müştəri ilə paylaşılmış fayl dərc edilmiş qalmalıdır.');
         $this->assertSame($shared->file_path, $material->currentVersion->file_path, 'Fayl surəti yaradılmır — eyni yol.');
         $this->assertNull($material->stage_id, 'Mərhələ uydurulmur — ümumi material.');
@@ -121,7 +118,7 @@ class MaterialsMigrationTest extends TestCase
 
     public function test_old_download_links_redirect_to_the_material_through_authorizing_routes(): void
     {
-        $drawing = $this->inTenant(fn () => Document::create([
+        $drawing = $this->inStudio(fn () => Document::create([
             'project_id' => $this->studio->project->id,
             'type' => DocumentType::Drawing->value,
             'title' => 'Çertyoj',
@@ -168,7 +165,7 @@ class MaterialsMigrationTest extends TestCase
 
     public function test_existing_deliverable_approvals_are_bound_to_the_version_that_was_sent(): void
     {
-        [$approval, $deliverable, $v1] = $this->inTenant(function () {
+        [$approval, $deliverable, $v1] = $this->inStudio(function () {
             $deliverable = $this->studio->project->deliverables()->create(['title' => 'Köhnə konsept', 'type' => 'concept']);
             $v1 = app(DeliverableService::class)->createVersion($deliverable, 'deliverables/c1.pdf', $this->studio->user('designer'));
             $approval = app(ApprovalService::class)->request($deliverable->fresh(), $this->studio->user('project_manager'));
@@ -182,7 +179,7 @@ class MaterialsMigrationTest extends TestCase
 
         // Sonradan daxili v2 yaradılıb — müştəriyə açılmamalıdır.
         $this->travel(5)->minutes();
-        $v2 = $this->inTenant(fn () => app(DeliverableService::class)->createVersion($deliverable->fresh(), 'deliverables/c2.pdf', $this->studio->user('designer')));
+        $v2 = $this->inStudio(fn () => app(DeliverableService::class)->createVersion($deliverable->fresh(), 'deliverables/c2.pdf', $this->studio->user('designer')));
 
         $this->migration->up();
 
@@ -191,8 +188,8 @@ class MaterialsMigrationTest extends TestCase
         $this->assertNotSame($v2->id, (int) DB::table('deliverables')->where('id', $deliverable->id)->value('published_version_id'));
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 }

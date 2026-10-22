@@ -1,170 +1,131 @@
+{{-- Komplektasiya — fayl əsaslı (sahibkar, 2026-10-22, bənd 9). Müştəri ona
+     göndərilmiş Excel/PDF fayllarını görür, yükləyir və cavab verir:
+     «Razılaşdırıram» və ya şərhlə «Düzəliş tələb edirəm». Sifariş və
+     çatdırılma statuslarını studiya qeyd edir. Köhnə geniş pozisiya cədvəli
+     (procurement_items) burada artıq göstərilmir. --}}
 <x-portal.shell :title="t('portal.nav_procurement')" :project="$project" active="procurement">
-    <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 class="text-heading font-semibold">{{ t('portal.nav_procurement') }}</h1>
+    <h1 class="mb-2 text-heading font-semibold">{{ t('portal.nav_procurement') }}</h1>
+    <p class="mb-6 text-body text-black/55">{{ t('portal.procurement_files_intro') }}</p>
 
-        {{-- Roomix-də «Download Excel» cədvəlin ÜSTÜNDƏDİR — müştəri uzun
-             siyahının sonuna sürüşmədən faylı götürə bilsin. Bizdə CSV-dir
-             (Excel onu birbaşa açır), ona görə etiket də «CSV»dir. --}}
-        <a href="{{ route('portal.procurement.export', $project) }}"
-           class="ui-btn inline-flex items-center gap-2 rounded-ds-lg bg-accent-dark px-4 py-2.5 text-helper font-semibold text-white transition-colors hover:bg-accent-dark/85">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>
-            </svg>
-            {{ t('portal.procurement_download') }}
-        </a>
-    </div>
+    <div class="space-y-4">
+        @forelse ($files as $file)
+            @php
+                $pending = $file->pendingApproval();
+                $decision = $file->latestDecision();
+                $statusClass = match ($file->status) {
+                    \App\Enums\ProcurementFileStatus::Approved, \App\Enums\ProcurementFileStatus::Delivered => 'bg-ok-soft text-ok',
+                    \App\Enums\ProcurementFileStatus::ChangesRequested => 'bg-error-soft text-error',
+                    default => 'bg-neutral-soft text-black/70',
+                };
+                $olderVersions = $file->versions->reject(fn ($v) => (int) $v->id === (int) $file->sent_version_id);
+            @endphp
 
-    {{-- Sürüşmə YALNIZ bu qutudadır: cədvəl geniş sütunludur və telefonda səhifənin
-         özünü üfüqi sürüşdürsəydi, başlıq və menyu da kənara çıxardı.
-         Spesifikasiya ilə birləşmədən gələn sahələr (brend, model, xüsusiyyətlər,
-         seçim statusu, əlavələr) müştəriyə açıqdır; təchizatçı mayası
-         (`supplier_cost`) və daxili ləğv səbəbi heç vaxt göstərilmir. --}}
-    {{-- Boş siyahıda 2400px-lik boş cədvəl göstərilmir: mesaj sağa sürüşüb
-         görünmürdü (smoke test, 2026-10-15). --}}
-    @if ($items->isEmpty())
-        <div class="rounded-ds-xl border border-black/8 bg-card px-4 py-12 text-center text-black/55">{{ t('portal.no_procurement') }}</div>
-    @else
-    <div class="overflow-x-auto rounded-ds-xl border border-black/8 bg-card">
-        <table class="w-full min-w-[2400px] text-body">
-            <thead>
-                <tr class="border-b border-black/8 text-left text-helper font-semibold text-black/60">
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_photo') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_name') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_brand') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_model') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_characteristics') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_analog') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_category') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.estimate_room') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.estimate_unit') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_qty') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_unit_price') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.estimate_line_total') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_discount') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_with_discount') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_availability') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_selection') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.nav_approvals') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_bought') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_delivery') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_link') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_delivery_assembly') }}</th>
-                    <th class="px-4 py-3.5 text-right">{{ t('portal.procurement_reserve') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_comment') }}</th>
-                    <th class="px-4 py-3.5">{{ t('portal.procurement_attachments') }}</th>
-                </tr>
-            </thead>
-            <tbody>
-                @forelse ($items as $item)
-                    <tr id="item-{{ $item->id }}" class="scroll-mt-24 border-b border-black/5 last:border-0">
-                        <td class="px-4 py-4">
-                            @if ($item->photo_path)
-                                {{-- Foto birbaşa `public` disk linki ilə deyil, avtorizasiyalı
-                                     marşrutla verilir: disk linki sessiya tələb etmir və onu
-                                     bilən kənar şəxs müştərinin pozisiyasını görə bilərdi. --}}
-                                @php $src = route('portal.procurement.photo', [$project->id, $item->id]); @endphp
-                                <a href="{{ $src }}" target="_blank" rel="noopener"
-                                   class="block h-12 w-12 overflow-hidden rounded-ds-lg border border-black/8 bg-neutral-soft">
-                                    <img src="{{ $src }}" alt="" loading="lazy" class="h-12 w-12 object-cover">
-                                </a>
-                            @else
-                                <span class="text-black/45">—</span>
+            <div id="procurement-file-{{ $file->id }}" class="scroll-mt-24 rounded-ds-xl border border-black/8 bg-card p-6">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="flex flex-wrap items-center gap-2 text-body font-semibold">
+                            {{ $file->title }}
+                            @if ($file->sentVersion)
+                                <span class="rounded-pill bg-neutral-soft px-2 py-0.5 text-helper font-bold text-black/55">v{{ $file->sentVersion->version_number }}</span>
                             @endif
-                        </td>
-                        <td class="px-4 py-4 font-medium">{{ $item->name }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->brand ?: '—' }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->model ?: '—' }}</td>
-                        <td class="max-w-[260px] whitespace-pre-line px-4 py-4 text-black/70">{{ $item->characteristics ?: '—' }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->analog ?: '—' }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->category ?: '—' }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->room ?: '—' }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->unit ?: '—' }}</td>
-                        <td class="px-4 py-4 text-right text-black/70">{{ number_format((float) $item->qty, 2, '.', ' ') }}</td>
-                        <td class="px-4 py-4 text-right text-black/70">{{ number_format((float) $item->price, 2, '.', ' ') }} ₼</td>
-                        <td class="px-4 py-4 text-right font-semibold">{{ number_format((float) $item->total, 2, '.', ' ') }} ₼</td>
-                        <td class="px-4 py-4 text-right text-black/70">
-                            {{ $item->discount_percent === null ? '—' : number_format((float) $item->discount_percent, 2, '.', ' ').'%' }}
-                        </td>
-                        <td class="px-4 py-4 text-right font-semibold">{{ number_format($item->totalWithDiscount(), 2, '.', ' ') }} ₼</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->availability ?: '—' }}</td>
-                        <td class="px-4 py-4">
-                            @if ($item->selection_status)
-                                @php
-                                    $selectionKey = 'enums.selection_status.'.$item->selection_status->value;
-                                    $selectionLabel = t($selectionKey);
-                                @endphp
-                                <span class="rounded-pill bg-neutral-soft px-3 py-1 text-helper font-medium text-black/70">
-                                    {{ is_string($selectionLabel) && $selectionLabel !== $selectionKey ? $selectionLabel : $item->selection_status->label() }}
+                        </p>
+                        <p class="mt-1 text-helper text-black/55">
+                            {{ t('portal.procurement_sent_on') }}: {{ $file->sent_at?->format('d.m.Y') ?? '—' }}
+                            @if ($pending?->respond_by)
+                                · <span class="{{ $pending->isOverdue() ? 'font-semibold text-error' : '' }}">
+                                    {{ t('portal.respond_by') }}: {{ $pending->respond_by->format('d.m.Y') }}
                                 </span>
-                            @else
-                                <span class="text-black/45">—</span>
                             @endif
-                        </td>
-                        <td class="px-4 py-4">
-                            @if ($item->approval_status)
-                                <span @class([
-                                    'rounded-pill px-3 py-1 text-helper font-medium',
-                                    'bg-ok-soft text-ok' => $item->approval_status === \App\Enums\ApprovalStatus::Approved,
-                                    'bg-warn-soft text-warn' => $item->approval_status === \App\Enums\ApprovalStatus::Pending,
-                                    'bg-error-soft text-error' => $item->approval_status === \App\Enums\ApprovalStatus::Rejected,
-                                    'bg-neutral-soft text-black/60' => $item->approval_status === \App\Enums\ApprovalStatus::Draft,
-                                ])>{{ $item->approval_status->translatedLabel() }}</span>
-                                @if ($item->approval_status === \App\Enums\ApprovalStatus::Pending)
-                                    {{-- Qərar razılaşdırma kartında verilir (variant/şərh qaydaları orada). --}}
-                                    <a href="{{ route('portal.approvals', $project) }}" class="mt-1.5 block text-helper font-semibold underline underline-offset-2">{{ t('portal.procurement_decide') }} →</a>
-                                @endif
-                            @else
-                                <span class="text-black/45">—</span>
-                            @endif
-                        </td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->paid ? t('portal.yes') : t('portal.no') }}</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->delivery_date?->format('d.m.Y') ?? '—' }}</td>
-                        <td class="px-4 py-4">
-                            @if ($item->url)
-                                {{-- `rel="noopener nofollow"`: link mağazanın saytına gedir,
-                                     yəni bizim nəzarətimizdə olmayan kənar resursdur. --}}
-                                <a href="{{ $item->url }}" target="_blank" rel="noopener nofollow"
-                                   class="underline underline-offset-2">{{ $item->store ?: t('portal.procurement_link') }}</a>
-                            @else
-                                <span class="text-black/45">—</span>
-                            @endif
-                        </td>
-                        <td class="px-4 py-4 text-right text-black/70">{{ number_format((float) $item->delivery_assembly_price, 2, '.', ' ') }} ₼</td>
-                        <td class="px-4 py-4 text-right text-black/70">{{ number_format((float) $item->reserve_percent, 2, '.', ' ') }}%</td>
-                        <td class="px-4 py-4 text-black/70">{{ $item->comment ?: '—' }}</td>
-                        <td class="px-4 py-4">
-                            {{-- Şəkillər və texniki sənədlər pozisiyanın özündədir —
-                                 avtorizasiyalı marşrutla açılır (public disk linki yox). --}}
-                            @php $attachments = \App\Http\Controllers\Portal\ProcurementController::attachmentPaths($item); @endphp
-                            @forelse ($attachments as $i => $path)
-                                <a href="{{ route('portal.procurement.attachment', [$project->id, $item->id, $i]) }}" target="_blank" rel="noopener"
-                                   class="block whitespace-nowrap text-helper underline underline-offset-2">{{ t('portal.procurement_file', ['n' => $i + 1]) }}@if (pathinfo($path, PATHINFO_EXTENSION)) ({{ strtoupper(pathinfo($path, PATHINFO_EXTENSION)) }})@endif</a>
-                            @empty
-                                <span class="text-black/45">—</span>
-                            @endforelse
-                        </td>
-                    </tr>
-                @empty
-                    <tr><td colspan="25" class="px-4 py-12 text-center text-black/55">{{ t('portal.no_procurement') }}</td></tr>
-                @endforelse
-            </tbody>
-        </table>
-    </div>
-    @endif
+                        </p>
+                        @if ($file->note)
+                            <p class="mt-2 whitespace-pre-line text-body text-black/70">{{ $file->note }}</p>
+                        @endif
+                        @if ($pending?->note)
+                            <p class="mt-2 whitespace-pre-line text-body text-black/70">{{ $pending->note }}</p>
+                        @endif
 
-    @if ($items->isNotEmpty())
-        {{-- Roomix-də yekunlar cədvəlin ALTINDADIR. Cədvəl üfüqi sürüşdüyü üçün
-             onları `tfoot`-a yox, ayrıca bloka qoyuruq: əks halda müştəri cəmi
-             görmək üçün 19 sütunu sonadək sürüşdürməli olardı. --}}
-        <div class="mt-4 flex flex-col items-end gap-2 rounded-ds-xl border border-black/8 bg-gray-soft2/60 px-5 py-4">
-            <div class="flex w-full max-w-sm items-center justify-between gap-4">
-                <span class="text-helper font-semibold text-black/60">{{ t('portal.procurement_total_before') }}</span>
-                <span class="text-body">{{ number_format($totalBeforeDiscount, 2, '.', ' ') }} ₼</span>
+                        @if ($file->sentVersion)
+                            <ul class="mt-3 space-y-1.5">
+                                @foreach ($file->sentVersion->files() as $index => $attachment)
+                                    <li>
+                                        <a href="{{ route('portal.procurement.download', [$project->id, $file->id, $file->sentVersion->id, $index]) }}"
+                                           class="inline-flex items-center gap-2 text-helper font-semibold text-ink underline underline-offset-2">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>
+                                            </svg>
+                                            {{ $attachment['name'] }}
+                                        </a>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @endif
+                    </div>
+
+                    @if ($decidable && $pending)
+                        <div class="flex flex-wrap items-center gap-2">
+                            <form method="post" action="{{ route('portal.approvals.decide', $pending) }}">
+                                @csrf
+                                <input type="hidden" name="decision" value="approve">
+                                <button class="ui-btn ui-btn-primary h-10 px-5 text-[14px] font-semibold" data-hover="true">
+                                    {{ t('portal.procurement_approve') }}
+                                </button>
+                            </form>
+                            <button type="button"
+                                onclick="document.getElementById('procurement-changes-{{ $file->id }}').toggleAttribute('hidden')"
+                                class="ui-btn ui-btn-danger h-10 px-5 text-[14px] font-semibold" data-hover="true">
+                                {{ t('portal.procurement_request_changes') }}
+                            </button>
+                        </div>
+                    @else
+                        <span class="rounded-pill px-3 py-1 text-helper font-medium {{ $statusClass }}">{{ $file->status->translatedLabel() }}</span>
+                    @endif
+                </div>
+
+                @if ($decidable && $pending)
+                    <form id="procurement-changes-{{ $file->id }}" method="post" action="{{ route('portal.approvals.decide', $pending) }}"
+                        hidden class="mt-4 border-t border-black/8 pt-4">
+                        @csrf
+                        <input type="hidden" name="decision" value="reject">
+                        <label class="mb-1.5 block text-helper font-semibold">{{ t('portal.procurement_changes_comment') }}</label>
+                        <textarea name="comment" rows="3" required maxlength="2000"
+                            class="w-full rounded-ds border border-black/20 px-3.5 py-2.5 text-body outline-none focus:border-ink"></textarea>
+                        <button class="ui-btn ui-btn-danger mt-3 h-10 px-5 text-[14px] font-semibold" data-hover="true">
+                            {{ t('portal.procurement_request_changes') }}
+                        </button>
+                    </form>
+                @elseif ($decision?->comment)
+                    <p class="mt-3 border-t border-black/8 pt-3 text-body text-black/70">
+                        <span class="font-semibold">{{ t('portal.comment') }}:</span> {{ $decision->comment }}
+                    </p>
+                @endif
+
+                {{-- Tarixçə: əvvəlki göndərişlər və qərarlar + əvvəl göndərilmiş versiyalar. --}}
+                @if ($file->approvals->count() > 1 || $olderVersions->isNotEmpty())
+                    <details class="mt-3 border-t border-black/8 pt-3">
+                        <summary class="cursor-pointer text-helper font-semibold text-black/55">{{ t('portal.procurement_history') }}</summary>
+                        <ul class="mt-2 space-y-1.5">
+                            @foreach ($file->approvals as $approval)
+                                <li class="flex flex-wrap items-baseline gap-2 text-helper text-black/55">
+                                    <span>{{ $approval->created_at->format('d.m.Y') }}</span>
+                                    <span>· {{ $approval->status->translatedLabel() }}</span>
+                                    @if ($approval->decided_at)<span>· {{ $approval->decided_at->format('d.m.Y') }}</span>@endif
+                                    @if ($approval->comment)<span class="min-w-0">· {{ $approval->comment }}</span>@endif
+                                </li>
+                            @endforeach
+                            @foreach ($olderVersions as $version)
+                                @foreach ($version->files() as $index => $attachment)
+                                    <li class="text-helper text-black/55">
+                                        v{{ $version->version_number }} ·
+                                        <a href="{{ route('portal.procurement.download', [$project->id, $file->id, $version->id, $index]) }}" class="underline underline-offset-2">{{ $attachment['name'] }}</a>
+                                    </li>
+                                @endforeach
+                            @endforeach
+                        </ul>
+                    </details>
+                @endif
             </div>
-            <div class="flex w-full max-w-sm items-center justify-between gap-4">
-                <span class="text-helper font-semibold text-black/60">{{ t('portal.procurement_total_after') }}</span>
-                <span class="text-title font-semibold">{{ number_format($totalWithDiscount, 2, '.', ' ') }} ₼</span>
-            </div>
-        </div>
-    @endif
+        @empty
+            <div class="rounded-ds-xl border border-black/8 bg-card px-4 py-12 text-center text-black/55">{{ t('portal.no_procurement_files') }}</div>
+        @endforelse
+    </div>
 </x-portal.shell>

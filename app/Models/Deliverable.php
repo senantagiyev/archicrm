@@ -6,7 +6,6 @@ use App\Enums\ApprovalStatus;
 use App\Enums\DeliverableStatus;
 use App\Enums\DeliverableType;
 use App\Enums\MaterialApprovalState;
-use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\HasOptimisticLock;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -30,7 +29,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
  */
 class Deliverable extends Model
 {
-    use BelongsToTenant, HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
+    use HasFactory, HasOptimisticLock, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'project_id', 'stage_id', 'type', 'title', 'description',

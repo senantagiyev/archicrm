@@ -13,6 +13,7 @@ use App\Models\ClientUser;
 use App\Models\Deliverable;
 use App\Models\DeliverableVersion;
 use App\Models\Document;
+use App\Models\ProcurementFile;
 use App\Models\ProcurementItem;
 use App\Models\Project;
 use App\Models\Stage;
@@ -315,6 +316,8 @@ class ApprovalService
             // Deliverables run their own version state machine (TZ §9.2).
             $approvable instanceof Deliverable => $this->applyDeliverableDecision($approvable, $status, $approval),
             $approvable instanceof ChangeRequest => $this->applyChangeRequestDecision($approvable, $status),
+            // Fayl əsaslı komplektasiya: status keçidi modelin öz qaydası ilə.
+            $approvable instanceof ProcurementFile => $approvable->applyApprovalStatus($status),
             $approvable instanceof Stage, $approvable instanceof Document => null,
             default => throw new InvalidArgumentException('Bu obyekt razılaşdırıla bilməz: '.$approvable::class),
         };

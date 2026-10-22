@@ -60,8 +60,7 @@
             <div class="min-w-0 flex-1">
                 <p class="truncate text-body font-semibold">{{ $sheet['label'] }}</p>
                 <p class="mt-1 text-helper text-black/55">
-                    {{ t('portal.sheet_items', ['count' => $sheet['count']]) }}
-                    · {{ number_format($sheet['total'], 2, '.', ' ') }} ₼
+                    {{ $sheet['meta'] }}
                 </p>
             </div>
             <span class="shrink-0 text-black/45 transition-colors group-hover:text-ink" aria-hidden="true">

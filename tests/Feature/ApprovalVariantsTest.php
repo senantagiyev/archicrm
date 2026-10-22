@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Enums\ApprovalStatus;
 use App\Models\Approval;
 use App\Services\Approvals\ApprovalService;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use InvalidArgumentException;
 use Tests\Support\StudioWorld;
@@ -36,16 +35,14 @@ class ApprovalVariantsTest extends TestCase
 
     private function request(array $variants = []): Approval
     {
-        return app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => $this->service->request(
-                // Fresh nüsxə: layihə münasibəti sətrin üstündə keşlənir, yəni
-                // testdə layihəni dəyişəndən sonra köhnə dəyər gələrdi.
-                $this->studio->budgetLine->fresh(),
-                $this->studio->user('owner'),
-                null,
-                $variants,
-            ),
+        return value(fn () => $this->service->request(
+            // Fresh nüsxə: layihə münasibəti sətrin üstündə keşlənir, yəni
+            // testdə layihəni dəyişəndən sonra köhnə dəyər gələrdi.
+            $this->studio->budgetLine->fresh(),
+            $this->studio->user('owner'),
+            null,
+            $variants,
+        ),
         );
     }
 
@@ -64,7 +61,7 @@ class ApprovalVariantsTest extends TestCase
     /** Cavab müddəti layihənin öz pəncərəsindən götürülür. */
     public function test_the_respond_by_date_follows_the_projects_response_window(): void
     {
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->studio->project->update(['client_response_days' => 7]);
         });
 

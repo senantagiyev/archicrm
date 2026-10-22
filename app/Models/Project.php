@@ -5,7 +5,7 @@ namespace App\Models;
 use App\Enums\ApprovalStatus;
 use App\Enums\ProjectStatus;
 use App\Enums\ProjectType;
-use App\Models\Concerns\BelongsToTenant;
+use App\Models\Supervision\SupervisionEntry;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,7 +19,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Project extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity, SoftDeletes;
+    use HasFactory, LogsActivity, SoftDeletes;
 
     protected $fillable = [
         'client_id', 'parent_project_id', 'name', 'type', 'address', 'area',
@@ -107,6 +107,12 @@ class Project extends Model
         return $this->hasMany(ProcurementItem::class);
     }
 
+    /** Fayl əsaslı komplektasiya (Excel/PDF) — layihə kartının «Komplektasiya» tabı. */
+    public function procurementFiles(): HasMany
+    {
+        return $this->hasMany(ProcurementFile::class);
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
@@ -142,25 +148,9 @@ class Project extends Model
         return $this->hasMany(ChangeRequest::class);
     }
 
-    public function timeEntries(): HasMany
-    {
-        return $this->hasMany(TimeEntry::class);
-    }
-
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);
-    }
-
-    public function expenses(): HasMany
-    {
-        return $this->hasMany(Expense::class);
-    }
-
-    /** What the studio orders from suppliers for this project — its purchase cost. */
-    public function purchaseOrders(): HasMany
-    {
-        return $this->hasMany(PurchaseOrder::class);
     }
 
     public function decisions(): HasMany
@@ -171,6 +161,12 @@ class Project extends Model
     public function punchListIssues(): HasMany
     {
         return $this->hasMany(PunchListIssue::class);
+    }
+
+    /** Müəllif nəzarətinin vahid siyahısı: səfərlər, hesabatlar və iradlar (yalnız oxunur). */
+    public function supervisionEntries(): HasMany
+    {
+        return $this->hasMany(SupervisionEntry::class);
     }
 
     public function approvals(): HasMany

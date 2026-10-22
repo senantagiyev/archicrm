@@ -14,7 +14,6 @@ use App\Models\PunchListIssue;
 use App\Models\User;
 use App\Services\Projects\ProjectOverviewService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -42,7 +41,6 @@ class ProjectOverviewTest extends TestCase
     protected function tearDown(): void
     {
         Model::preventLazyLoading(false);
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -108,7 +106,7 @@ class ProjectOverviewTest extends TestCase
         $service = app(ProjectOverviewService::class);
         $designer = $this->studio->user('designer');
 
-        $this->inTenant(function () use ($designer): void {
+        $this->inStudio(function () use ($designer): void {
             PunchListIssue::create([
                 'project_id' => $this->studio->project->id,
                 'title' => 'Plintus qopub',
@@ -159,7 +157,7 @@ class ProjectOverviewTest extends TestCase
         $this->studio->project->members()->attach($this->studio->user('visualizer')->id, ['project_role' => 'visualizer']);
         $this->decision('Parket seçildi');
 
-        $this->inTenant(function (): void {
+        $this->inStudio(function (): void {
             $deliverable = Deliverable::create([
                 'project_id' => $this->studio->project->id,
                 'title' => 'Vizual — qonaq otağı',
@@ -236,7 +234,7 @@ class ProjectOverviewTest extends TestCase
 
     private function decision(string $title): ProjectDecision
     {
-        return $this->inTenant(fn () => ProjectDecision::create([
+        return $this->inStudio(fn () => ProjectDecision::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
             'decision' => $title,
@@ -245,9 +243,9 @@ class ProjectOverviewTest extends TestCase
         ]));
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function asStaff(string $role): User
@@ -262,7 +260,6 @@ class ProjectOverviewTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

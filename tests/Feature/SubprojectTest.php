@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Project;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -30,7 +29,7 @@ class SubprojectTest extends TestCase
 
     private function makeSubproject(): Project
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Project::create([
+        return value(fn () => Project::create([
             'client_id' => $this->studio->project->client_id,
             'parent_project_id' => $this->studio->project->id,
             'name' => 'Təmir',
@@ -75,7 +74,7 @@ class SubprojectTest extends TestCase
     /** Başqa müştərinin alt-layihəsi görünməməlidir. */
     public function test_another_clients_subproject_stays_out_of_reach(): void
     {
-        $foreign = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Project::create([
+        $foreign = value(fn () => Project::create([
             'client_id' => $this->studio->otherProject->client_id,
             'parent_project_id' => $this->studio->otherProject->id,
             'name' => 'Yad təmir',
@@ -111,7 +110,7 @@ class SubprojectTest extends TestCase
     {
         $child = $this->makeSubproject();
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function () {
+        value(function () {
             $this->studio->project->delete();
         });
 

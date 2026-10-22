@@ -37,10 +37,7 @@ class UserPolicy
 
     public function update(User $user, User $model): bool
     {
-        // Same studio only. The global scope already hides other studios' users,
-        // but a policy that returns true for any user is a missing second line
-        // of defence, not a safe default.
-        return $this->governs($user) && $user->tenant_id === $model->tenant_id;
+        return $this->governs($user);
     }
 
     public function delete(User $user, User $model): bool

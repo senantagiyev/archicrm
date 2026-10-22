@@ -17,22 +17,22 @@ use App\Models\Project;
 use App\Models\ProjectFile;
 use App\Models\Stage;
 use App\Models\Task;
-use App\Models\Tenant;
 use App\Models\User;
-use App\Support\TenantContext;
 
 /**
- * A complete, realistic studio (tenant) for scenario QA: the full staff cast,
- * two clients with portal accounts, two projects, and one of every record the
+ * A complete, realistic studio for scenario QA: the full staff cast, two
+ * clients with portal accounts, two projects, and one of every record the
  * access matrix and the portal care about.
  *
- * Two worlds built side by side model the "different studio" scenarios; inside
- * one world, `project` vs `otherProject` models the "same studio, different
- * project" scenarios (membership scoping).
+ * The system is single-studio: several worlds built in one test simply live
+ * side by side in the same studio (distinct emails/names via the slug).
+ * Inside one world, `project` vs `otherProject` models the "different client,
+ * different project" scenarios (portal isolation, membership scoping).
  */
 class StudioWorld
 {
-    public Tenant $tenant;
+    /** Short name used in this world's emails and record names. */
+    public string $slug;
 
     /** @var array<string, User> Staff keyed by StaffRole value. */
     public array $staff = [];
@@ -77,13 +77,8 @@ class StudioWorld
     {
         $world = new self;
 
-        $world->tenant = Tenant::create([
-            'name' => ucfirst($slug).' Studio',
-            'slug' => $slug,
-            'active' => true,
-        ]);
-
-        app(TenantContext::class)->actingAs($world->tenant->id, fn () => $world->build($slug));
+        $world->slug = $slug;
+        $world->build($slug);
 
         return $world;
     }

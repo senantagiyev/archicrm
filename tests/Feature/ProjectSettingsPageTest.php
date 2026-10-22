@@ -7,7 +7,6 @@ use App\Filament\Resources\ProjectResource\Pages\ProjectSettings;
 use App\Filament\Resources\ProjectResource\RelationManagers\MembersRelationManager;
 use App\Models\User;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Features\SupportRedirects\SupportRedirects;
@@ -34,7 +33,6 @@ class ProjectSettingsPageTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -105,7 +103,6 @@ class ProjectSettingsPageTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
  * «yalnız öz layihələri» süzgəci — `InvoiceResource::getEloquentQuery()` ilə
  * eyni qayda. Policy hər qeydi ayrıca yoxlayır; bu isə siyahının, layihə
  * süzgəcinin və formadakı layihə seçiminin yad layihəni ümumiyyətlə
- * göstərməməsi üçündür. Tenant izolyasiyasını `BelongsToTenant` edir.
+ * göstərməməsi üçündür.
  */
 trait ScopesToOwnProjects
 {

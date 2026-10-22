@@ -13,7 +13,6 @@ use App\Models\User;
 use App\Notifications\ApprovalRequested;
 use App\Services\Approvals\ApprovalService;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Database\Seeders\TranslationSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -48,7 +47,6 @@ class ChangeRequestPortalApprovalTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -181,7 +179,7 @@ class ChangeRequestPortalApprovalTest extends TestCase
     /** @param  array<string, mixed>  $attributes */
     private function changeRequest(string $title, array $attributes = []): ChangeRequest
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => ChangeRequest::create([
+        return value(fn () => ChangeRequest::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
             'requested_by' => 'client',
@@ -209,7 +207,6 @@ class ChangeRequestPortalApprovalTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

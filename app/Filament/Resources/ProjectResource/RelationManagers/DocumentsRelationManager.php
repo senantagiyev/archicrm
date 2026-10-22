@@ -10,7 +10,6 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Storage;
 
 class DocumentsRelationManager extends RelationManager
 {
@@ -38,7 +37,7 @@ class DocumentsRelationManager extends RelationManager
             Forms\Components\FileUpload::make('file_path')
                 ->label('Fayl')
                 ->acceptedFileTypes(['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'image/jpeg', 'image/png', 'image/webp', 'text/plain', 'text/csv'])
-                ->maxSize(20480)
+                ->maxSize(SafeUpload::MAX_KILOBYTES)
                 ->rules([SafeUpload::document()])
                 ->helperText('İcazə verilən formatlar: PDF, Word, Excel, şəkil (JPG/PNG). SVG və icra olunan fayllar qəbul edilmir.')
                 ->disk('public')
@@ -86,7 +85,7 @@ class DocumentsRelationManager extends RelationManager
                 Actions\Action::make('download')
                     ->label('Yüklə')
                     ->icon('heroicon-o-arrow-down-tray')
-                    ->url(fn ($record) => Storage::disk('public')->url($record->file_path))
+                    ->url(fn ($record) => route('documents.download', $record))
                     ->openUrlInNewTab(),
                 Actions\EditAction::make(),
                 Actions\DeleteAction::make()

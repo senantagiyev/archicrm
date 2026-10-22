@@ -9,6 +9,7 @@ use App\Filament\Resources\BudgetLineResource\Pages;
 use App\Models\BudgetLine;
 use App\Models\Stage;
 use App\Services\Approvals\ApprovalService;
+use App\Support\Money;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Resources\Resource;
@@ -17,6 +18,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * Mühasibatlıq → Smeta (TZ «Layihə naviqasiyası» §9: maliyyə smetası
@@ -158,15 +160,18 @@ class BudgetLineResource extends Resource
                 ->numeric(2),
             Tables\Columns\TextColumn::make('work_price')
                 ->label('İş')
-                ->money('AZN'),
+                ->formatStateUsing(fn ($state): string => Money::format($state))
+                ->alignEnd(),
             Tables\Columns\TextColumn::make('material_price')
                 ->label('Material')
-                ->money('AZN'),
+                ->formatStateUsing(fn ($state): string => Money::format($state))
+                ->alignEnd(),
             Tables\Columns\TextColumn::make('total')
                 ->label('Cəmi')
-                ->money('AZN')
+                ->formatStateUsing(fn ($state): string => Money::format($state))
+                ->alignEnd()
                 ->weight('bold')
-                ->summarize(Tables\Columns\Summarizers\Sum::make()->money('AZN')->label('Cəm')),
+                ->summarize(static::totalSummaries()),
             // Komplektasiyada bu sətrə bağlanan pozisiyaların sayı — dəyər
             // smetada bir dəfə yazılır, komplektasiya əlaqə ilə istifadə edir.
             Tables\Columns\TextColumn::make('procurement_items_count')
@@ -187,6 +192,27 @@ class BudgetLineResource extends Resource
                 ->formatStateUsing(fn (ApprovalStatus $state) => $state->label())
                 ->color(fn (ApprovalStatus $state) => $state->color()),
         ]));
+    }
+
+    /**
+     * Cədvəlin altı: bütün sətirlərin cəmi VƏ yalnız razılaşdırılmışların cəmi.
+     * Müştərinin borcuna (`projects.debt`, portaldakı «Qalıq borc») YALNIZ
+     * razılaşdırılmış sətirlər düşür; tək «Cəm» qaralama və rədd edilmiş
+     * sətirləri də toplayırdı və mühasib onu borcla tutuşdura bilmirdi.
+     *
+     * @return array<int, Tables\Columns\Summarizers\Sum>
+     */
+    public static function totalSummaries(): array
+    {
+        $money = fn ($state): string => Money::format($state);
+
+        return [
+            Tables\Columns\Summarizers\Sum::make('all')->label('Bütün sətirlər')->formatStateUsing($money),
+            Tables\Columns\Summarizers\Sum::make('approved')
+                ->label('Razılaşdırılmış (borca düşür)')
+                ->formatStateUsing($money)
+                ->query(fn (QueryBuilder $query) => $query->where('approval_status', ApprovalStatus::Approved->value)),
+        ];
     }
 
     /** @return array<int, Tables\Filters\BaseFilter> */

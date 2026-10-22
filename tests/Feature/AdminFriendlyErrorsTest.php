@@ -10,7 +10,6 @@ use App\Models\Role;
 use App\Models\User;
 use App\Support\AccessMatrix;
 use App\Support\Errors\ExceptionMessageResolver;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -49,8 +48,7 @@ class AdminFriendlyErrorsTest extends TestCase
 
         $this->studio = StudioWorld::make('friendlyerr');
 
-        $this->role = app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => Role::create([
-            'tenant_id' => $this->studio->tenant->id,
+        $this->role = value(fn () => Role::create([
             'key' => 'friendly_smetaci',
             'name' => 'Smetaçı',
             // Formada hər domenin səviyyəsi məcburidir — tam matris verilir ki,
@@ -64,7 +62,6 @@ class AdminFriendlyErrorsTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         if ($this->logPath !== null && is_file($this->logPath)) {
@@ -246,7 +243,7 @@ class AdminFriendlyErrorsTest extends TestCase
         $this->studio->user('designer')->update(['role_id' => $this->role->id]);
 
         try {
-            app(TenantContext::class)->actingAs($this->studio->tenant->id, fn () => $this->role->delete());
+            value(fn () => $this->role->delete());
             $this->fail('Rol silinməməli idi.');
         } catch (RuntimeException $e) {
             $error = $resolver->resolve($e);
@@ -350,7 +347,6 @@ class AdminFriendlyErrorsTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }

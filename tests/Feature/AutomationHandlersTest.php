@@ -118,7 +118,11 @@ class AutomationHandlersTest extends TestCase
             fn (AutomationAlert $n) => $n->ruleCode === 'rule-2');
     }
 
-    public function test_rule_24_late_delivery_alert_via_tick(): void
+    /**
+     * «Satınalma» modulu silindi (2026-10-22): köhnə sifariş qalsa və köhnə
+     * açar aktiv olsa belə tick artıq sifarişləri oxumur.
+     */
+    public function test_retired_rule_24_no_longer_reads_purchase_orders(): void
     {
         Notification::fake();
         $owner = $this->owner();
@@ -134,7 +138,7 @@ class AutomationHandlersTest extends TestCase
 
         $this->artisan('automation:tick')->assertSuccessful();
 
-        Notification::assertSentTo($owner, AutomationAlert::class,
+        Notification::assertNotSentTo($owner, AutomationAlert::class,
             fn (AutomationAlert $n) => $n->ruleCode === 'rule-24');
     }
 }

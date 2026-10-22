@@ -7,6 +7,7 @@ use App\Models\ChangeRequest;
 use App\Models\Project;
 use App\Models\ProjectDecision;
 use App\Support\ChangeSubjects;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Support\Enums\Width;
 use Illuminate\Database\Eloquent\Model;
@@ -26,23 +27,30 @@ use Illuminate\Database\Eloquent\Model;
  */
 class ChangesAndDecisionsAction
 {
-    public static function make(string $name = 'changesAndDecisions'): Action
+    /**
+     * @param  (Closure(Model): ?Model)|null  $subject  Cədvəl sətri obyektin özü deyilsə
+     *                                                  (məs. müəllif nəzarətinin vahid siyahısı),
+     *                                                  sətirdən əsl obyekti qaytarır.
+     */
+    public static function make(string $name = 'changesAndDecisions', ?Closure $subject = null): Action
     {
+        $resolve = fn (?Model $record): ?Model => $record === null ? null : ($subject ? $subject($record) : $record);
+
         return Action::make($name)
             ->label('Dəyişikliklər və qərarlar')
             ->icon('heroicon-o-arrows-right-left')
             ->color('gray')
-            ->visible(fn (?Model $record) => self::canOpen($record))
+            ->visible(fn (?Model $record) => self::canOpen($resolve($record)))
             ->slideOver()
             ->modalWidth(Width::FiveExtraLarge)
             ->modalHeading(fn (Model $record) => 'Dəyişikliklər və qərarlar')
-            ->modalDescription(fn (Model $record) => ChangeSubjects::describe($record))
+            ->modalDescription(fn (Model $record) => ChangeSubjects::describe($resolve($record)))
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Bağla')
             ->modalContent(fn (Model $record) => view('filament.actions.changes-and-decisions', [
-                'project' => self::project($record),
-                'subjectType' => $record->getMorphClass(),
-                'subjectId' => (int) $record->getKey(),
+                'project' => self::project($resolve($record)),
+                'subjectType' => $resolve($record)->getMorphClass(),
+                'subjectId' => (int) $resolve($record)->getKey(),
                 'pageClass' => EditProject::class,
                 'showChanges' => auth()->user()?->can('viewAny', ChangeRequest::class) ?? false,
                 'showDecisions' => auth()->user()?->can('viewAny', ProjectDecision::class) ?? false,

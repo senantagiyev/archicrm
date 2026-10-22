@@ -11,7 +11,7 @@ use Tests\TestCase;
 /**
  * Roomix «Notifications» — qlobal bildiriş lenti.
  *
- * Bildirişlər `notifiable_id` ilə kəsilir, tenant scope ilə YOX — ona görə
+ * Bildirişlər `notifiable_id` ilə kəsilir — ona görə
  * bütün yoxlamalar EYNİ studiyanın ikinci müştərisinə qarşı aparılır: sızma
  * məhz orada baş verərdi.
  */

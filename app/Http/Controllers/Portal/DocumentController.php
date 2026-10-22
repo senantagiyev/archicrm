@@ -39,20 +39,21 @@ class DocumentController extends Controller
         // («12 items · 552 140 ₽») və məhz sənədlər siyahısından açılır. Say və
         // məbləğ burada göstərilir ki, müştəri səhifəni açmadan vəziyyəti bilsin.
         $estimateLines = $project->budgetLines()->where('visible_to_client', true)->get();
-        $procurementItems = $project->procurementItems()->where('visible_to_client', true)->get();
+        // Komplektasiya 2026-10-22-dən fayl əsaslıdır: məbləğ yoxdur, yalnız
+        // müştəriyə göndərilmiş faylların sayı (köhnə pozisiyalar gizlənib).
+        $procurementFiles = $project->procurementFiles()->visibleToClient()->count();
 
         $sheets = [
             [
                 'url' => route('portal.estimate', $project),
                 'label' => t('portal.nav_estimate'),
-                'count' => $estimateLines->count(),
-                'total' => (float) $estimateLines->sum('total'),
+                'meta' => t('portal.sheet_items', ['count' => $estimateLines->count()])
+                    .' · '.number_format((float) $estimateLines->sum('total'), 2, '.', ' ').' ₼',
             ],
             [
                 'url' => route('portal.procurement', $project),
                 'label' => t('portal.nav_procurement'),
-                'count' => $procurementItems->count(),
-                'total' => $procurementItems->sum(fn ($i) => (float) $i->totalWithDiscount()),
+                'meta' => t('portal.procurement_files_count', ['count' => $procurementFiles]),
             ],
         ];
 

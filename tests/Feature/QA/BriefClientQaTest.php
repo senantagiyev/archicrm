@@ -11,7 +11,6 @@ use App\Models\BriefTemplate;
 use App\Models\ChatMessage;
 use App\Services\Brief\BriefRiskDetector;
 use App\Services\Brief\BriefService;
-use App\Support\TenantContext;
 use Database\Seeders\BriefQuestionBankSeeder;
 use Database\Seeders\TranslationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -49,7 +48,7 @@ class BriefClientQaTest extends TestCase
 
         $this->studio = StudioWorld::make('brief-client-qa');
 
-        app(TenantContext::class)->actingAs($this->studio->tenant->id, function (): void {
+        value(function (): void {
             $this->brief = BriefFixture::present($this->studio->project);
         });
     }
@@ -764,9 +763,7 @@ class BriefClientQaTest extends TestCase
         $inventory = $this->question('room_inventory');
         $this->autosave($inventory, [$this->firstOption($inventory) => 1])->assertOk();
 
-        $foreignBrief = app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => $this->service()->forProject($this->studio->otherProject),
+        $foreignBrief = value(fn () => $this->service()->forProject($this->studio->otherProject),
         );
         $foreignRoom = $foreignBrief->rooms()->create(['room_type' => 'x', 'label' => 'Yad otaq', 'position' => 1]);
 
@@ -841,9 +838,7 @@ class BriefClientQaTest extends TestCase
 
     public function test_a_room_belonging_to_another_brief_is_refused_on_read_and_write(): void
     {
-        $foreignBrief = app(TenantContext::class)->actingAs(
-            $this->studio->tenant->id,
-            fn () => $this->service()->forProject($this->studio->otherProject),
+        $foreignBrief = value(fn () => $this->service()->forProject($this->studio->otherProject),
         );
         $foreignRoom = $foreignBrief->rooms()->create(['room_type' => 'bedroom', 'label' => 'Yad otaq', 'position' => 1]);
 

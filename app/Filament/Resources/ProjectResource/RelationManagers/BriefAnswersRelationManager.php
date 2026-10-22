@@ -105,8 +105,8 @@ class BriefAnswersRelationManager extends RelationManager
                     ->label('Bölmə')
                     // Yalnız BU layihənin briflərinin bölmələri. Əvvəl siyahı bütün
                     // `brief_sections`-i çəkirdi — fərdi briflər gələndən sonra bu,
-                    // başqa studiyanın brifinin adını («Filankəs üçün brif») hər
-                    // studiyanın filtrinə düşürürdü.
+                    // başqa layihənin fərdi brifinin adını («Filankəs üçün brif») hər
+                    // layihənin filtrinə düşürürdü.
                     ->options(function () {
                         $templateIds = $this->projectBriefs()->pluck('brief_template_id')->filter()->all();
 
@@ -244,9 +244,7 @@ class BriefAnswersRelationManager extends RelationManager
     }
 
     /**
-     * Studiyanın göndərə biləcəyi şablonlar, səviyyəyə görə qruplu.
-     * `catalogFor()` başqa studiyanın fərdi brifini çıxarır, studiyanın redaktə
-     * etdiyi sistem şablonunu isə nüsxəsi ilə əvəzləyir.
+     * Göndərilə bilən (aktiv) şablonlar, səviyyəyə görə qruplu.
      *
      * @param  array<int, int>  $exclude  bu layihədə artıq istifadə olunan şablonlar
      * @return array<string, array<int, string>>
@@ -254,23 +252,20 @@ class BriefAnswersRelationManager extends RelationManager
     private function templateOptions(array $exclude = []): array
     {
         return BriefTemplate::query()
-            ->catalogFor(auth()->user()?->tenant_id)
             ->where('active', true)
             ->when($exclude !== [], fn (Builder $q) => $q->whereNotIn('id', $exclude))
-            ->orderByRaw('tenant_id is null')
             ->orderBy('position')
+            ->orderBy('id')
             ->get()
             ->groupBy(fn ($t) => $t->levelLabel())
             ->map(fn ($group) => $group->mapWithKeys(fn ($t) => [$t->id => $t->getTranslation('name', 'az')])->all())
             ->all();
     }
 
-    /** `catalogFor()` təkrar yoxlanılır: seçim siyahısı UI-dır, id isə payload-dan gəlir. */
+    /** Seçim siyahısı UI-dır, id isə payload-dan gəlir — şablon təkrar tapılır. */
     private function catalogTemplate(int $id): BriefTemplate
     {
-        return BriefTemplate::query()
-            ->catalogFor(auth()->user()?->tenant_id)
-            ->findOrFail($id);
+        return BriefTemplate::query()->findOrFail($id);
     }
 
     /** Formadan gələn brif id-si — yalnız BU layihənin brifi; boşdursa cari brif. */
@@ -284,20 +279,13 @@ class BriefAnswersRelationManager extends RelationManager
     }
 
     /**
-     * Seçimdə əvvəlcədən işarələnən şablon: layihənin cari şablonu, o, studiyanın
-     * redaktə etdiyi sistem şablonudursa — nüsxəsi (orijinal siyahıda yoxdur),
-     * brif yoxdursa studiyanın defoltu.
+     * Seçimdə əvvəlcədən işarələnən şablon: layihənin cari şablonu, brif
+     * yoxdursa defolt şablon.
      */
     private function defaultTemplateId(): ?int
     {
-        $tenantId = auth()->user()?->tenant_id;
-        $current = $this->getOwnerRecord()->brief?->template;
-
-        if ($current !== null) {
-            return $current->forkFor($tenantId)?->id ?? $current->id;
-        }
-
-        return BriefTemplate::defaultFor($tenantId)?->id;
+        return $this->getOwnerRecord()->brief?->template?->id
+            ?? BriefTemplate::default()?->id;
     }
 
     /** @return Collection<int, Brief> layihənin bütün brifləri */

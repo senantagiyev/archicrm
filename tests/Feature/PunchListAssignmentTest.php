@@ -6,11 +6,11 @@ use App\Enums\PunchIssueStatus;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Resources\ProjectResource\Pages\EditProject;
 use App\Filament\Resources\ProjectResource\RelationManagers\PunchListRelationManager;
+use App\Filament\Resources\ProjectResource\RelationManagers\SupervisionRelationManager;
 use App\Models\PunchListIssue;
 use App\Models\User;
 use App\Notifications\PunchIssueAssigned;
 use App\Support\AccessMatrix;
-use App\Support\TenantContext;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -42,7 +42,6 @@ class PunchListAssignmentTest extends TestCase
 
     protected function tearDown(): void
     {
-        app(TenantContext::class)->set(null);
         AccessMatrix::flushCache();
 
         parent::tearDown();
@@ -55,13 +54,13 @@ class PunchListAssignmentTest extends TestCase
         $this->asStaff('project_manager');
         $staff = $this->studio->staff;
 
-        $inactive = $this->inTenant(fn () => User::create([
+        $inactive = $this->inStudio(fn () => User::create([
             'name' => 'Deaktiv usta', 'email' => 'off@punchassign.test', 'password' => 'secret123',
             'role' => 'designer', 'is_active' => false,
         ]));
-        $this->inTenant(fn () => $this->studio->project->members()->attach($inactive->id, ['project_role' => 'designer']));
+        $this->inStudio(fn () => $this->studio->project->members()->attach($inactive->id, ['project_role' => 'designer']));
 
-        $ids = $this->inTenant(fn () => PunchListIssue::assignableUsers($this->studio->project)->pluck('id')->all());
+        $ids = $this->inStudio(fn () => PunchListIssue::assignableUsers($this->studio->project)->pluck('id')->all());
 
         // Layihənin komandası və hər layihəni açan sahibkar.
         $this->assertContains($staff['owner']->id, $ids);
@@ -84,15 +83,17 @@ class PunchListAssignmentTest extends TestCase
         $this->relationManager()
             ->mountTableAction('create')
             ->setTableActionData([
-                'title' => 'Yad adama qüsur',
-                'priority' => 'normal',
-                'status' => PunchIssueStatus::Open->value,
-                'responsible_user_id' => $this->studio->user('visualizer')->id,
+                'type' => 'issue',
+                'issue' => [
+                    'title' => 'Yad adama qüsur',
+                    'priority' => 'normal',
+                    'responsible_user_id' => $this->studio->user('visualizer')->id,
+                ],
             ])
             ->callMountedTableAction()
-            ->assertHasTableActionErrors(['responsible_user_id']);
+            ->assertHasTableActionErrors(['issue.responsible_user_id']);
 
-        $this->assertFalse($this->inTenant(fn () => PunchListIssue::where('title', 'Yad adama qüsur')->exists()));
+        $this->assertFalse($this->inStudio(fn () => PunchListIssue::where('title', 'Yad adama qüsur')->exists()));
         Notification::assertNothingSent();
     }
 
@@ -107,12 +108,14 @@ class PunchListAssignmentTest extends TestCase
         $this->relationManager()
             ->mountTableAction('create')
             ->setTableActionData([
-                'title' => 'Plintus qopub',
-                'room' => 'Dəhliz',
-                'priority' => 'normal',
-                'status' => PunchIssueStatus::Assigned->value,
-                'responsible_user_id' => $designer->id,
-                'due_date' => now()->addDays(3)->format('Y-m-d'),
+                'type' => 'issue',
+                'issue' => [
+                    'title' => 'Plintus qopub',
+                    'room' => 'Dəhliz',
+                    'priority' => 'normal',
+                    'responsible_user_id' => $designer->id,
+                    'due_date' => now()->addDays(3)->format('Y-m-d'),
+                ],
             ])
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
@@ -135,10 +138,10 @@ class PunchListAssignmentTest extends TestCase
         Notification::fake();
         $this->asStaff('project_manager');
 
-        $this->inTenant(fn () => $issue->update(['status' => PunchIssueStatus::InProgress]));
+        $this->inStudio(fn () => $issue->update(['status' => PunchIssueStatus::InProgress]));
         Notification::assertNothingSent();
 
-        $this->inTenant(fn () => $issue->update(['responsible_user_id' => $this->studio->user('procurement')->id]));
+        $this->inStudio(fn () => $issue->update(['responsible_user_id' => $this->studio->user('procurement')->id]));
         Notification::assertSentTo($this->studio->user('procurement'), PunchIssueAssigned::class);
         Notification::assertNotSentTo($this->studio->user('designer'), PunchIssueAssigned::class);
     }
@@ -220,7 +223,7 @@ class PunchListAssignmentTest extends TestCase
         $this->assertNotContains($someoneElse->id, $ids);
 
         Livewire::test(Dashboard::class)
-            ->assertSee('Mənə təyin olunan qüsurlar')
+            ->assertSee('Sizə təyin olunan qüsur')
             ->assertSee('Açıq qüsur');
     }
 
@@ -228,14 +231,14 @@ class PunchListAssignmentTest extends TestCase
     {
         $this->asStaff('visualizer');
 
-        Livewire::test(Dashboard::class)->assertDontSee('Mənə təyin olunan qüsurlar');
+        Livewire::test(Dashboard::class)->assertDontSee('Sizə təyin olunan qüsur');
     }
 
     // ═══════════════════════ Köməkçilər ═══════════════════════
 
     private function issue(string $title, ?User $responsible, PunchIssueStatus $status = PunchIssueStatus::Open): PunchListIssue
     {
-        return $this->inTenant(fn () => PunchListIssue::create([
+        return $this->inStudio(fn () => PunchListIssue::create([
             'project_id' => $this->studio->project->id,
             'title' => $title,
             'responsible_user_id' => $responsible?->id,
@@ -256,19 +259,18 @@ class PunchListAssignmentTest extends TestCase
         AccessMatrix::flushCache();
         $this->actingAs($user);
         Filament::setCurrentPanel('app');
-        app(TenantContext::class)->set($this->studio->tenant->id);
 
         return $user;
     }
 
-    private function inTenant(callable $callback): mixed
+    private function inStudio(callable $callback): mixed
     {
-        return app(TenantContext::class)->actingAs($this->studio->tenant->id, $callback);
+        return value($callback);
     }
 
     private function relationManager()
     {
-        return Livewire::test(PunchListRelationManager::class, [
+        return Livewire::test(SupervisionRelationManager::class, [
             'ownerRecord' => $this->studio->project,
             'pageClass' => EditProject::class,
         ]);

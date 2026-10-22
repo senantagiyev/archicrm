@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\DocumentType;
-use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -15,7 +14,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Document extends Model
 {
-    use BelongsToTenant, HasFactory, LogsActivity;
+    use HasFactory, LogsActivity;
 
     protected $fillable = [
         'project_id', 'type', 'title', 'file_path', 'size', 'mime',

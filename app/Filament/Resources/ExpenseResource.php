@@ -6,9 +6,9 @@ use App\Enums\ExpenseCategory;
 use App\Enums\ExpenseStatus;
 use App\Filament\Resources\ExpenseResource\Pages;
 use App\Models\Expense;
-use App\Models\Project;
 use App\Models\User;
-use App\Support\AccessMatrix;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Resources\Resource;
@@ -18,7 +18,13 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
+/**
+ * Ofis xərcləri (2026-10-22): layihəyə bağlı deyil. Hüquq `ExpensePolicy`-dədir
+ * (Domain::Payments, «yalnız öz layihələri» rolları üçün bağlıdır), ona görə
+ * siyahı sorğusunda layihə süzgəci yoxdur.
+ */
 class ExpenseResource extends Resource
 {
     protected static ?string $model = Expense::class;
@@ -39,12 +45,6 @@ class ExpenseResource extends Resource
     {
         return $form->schema([
             Section::make('Xərc məlumatları')->columns(2)->schema([
-                Forms\Components\Select::make('project_id')
-                    ->label('Layihə')
-                    ->options(fn () => Project::orderBy('name')->pluck('name', 'id'))
-                    ->searchable()
-                    ->placeholder('Layihəyə bağlı deyil')
-                    ->native(false),
                 Forms\Components\Select::make('category')
                     ->label('Kateqoriya')
                     ->options(collect(ExpenseCategory::cases())->mapWithKeys(fn ($c) => [$c->value => $c->label()]))
@@ -122,15 +122,12 @@ class ExpenseResource extends Resource
                     ->label('Təchizatçı')
                     ->searchable()
                     ->toggleable(),
-                Tables\Columns\TextColumn::make('project.name')
-                    ->label('Layihə')
-                    ->searchable()
-                    ->toggleable(),
                 Tables\Columns\TextColumn::make('amount')
                     ->label('Məbləğ')
-                    ->money('AZN')
+                    ->formatStateUsing(fn ($state, Expense $record): string => Money::format($state, $record->currency))
+                    ->alignEnd()
                     ->sortable()
-                    ->summarize(Tables\Columns\Summarizers\Sum::make()->money('AZN')->label('Cəm')),
+                    ->summarize(static::amountSummaries()),
                 Tables\Columns\TextColumn::make('status')
                     ->label('Status')
                     ->badge()
@@ -143,9 +140,21 @@ class ExpenseResource extends Resource
             ])
             ->defaultSort('date', 'desc')
             ->filters([
-                Tables\Filters\SelectFilter::make('project_id')
-                    ->label('Layihə')
-                    ->options(fn () => Project::orderBy('name')->pluck('name', 'id')),
+                // Maliyyə icmalındakı ayla eyni sərhəd: ayın 1-i … son günü.
+                Tables\Filters\SelectFilter::make('month')
+                    ->label('Ay')
+                    ->options(fn () => PaymentResource::monthOptions())
+                    ->query(fn (Builder $query, array $data) => static::whereInMonth($query, $data['value'] ?? null)),
+                Tables\Filters\Filter::make('period')
+                    ->label('Dövr')
+                    ->schema([
+                        Forms\Components\DatePicker::make('from')->label('Tarixdən')->native(false),
+                        Forms\Components\DatePicker::make('until')->label('Tarixədək')->native(false),
+                    ])
+                    ->columns(2)
+                    ->query(fn (Builder $query, array $data) => $query
+                        ->when($data['from'] ?? null, fn (Builder $q, $date) => $q->whereDate('date', '>=', $date))
+                        ->when($data['until'] ?? null, fn (Builder $q, $date) => $q->whereDate('date', '<=', $date))),
                 Tables\Filters\SelectFilter::make('category')
                     ->label('Kateqoriya')
                     ->options(collect(ExpenseCategory::cases())->mapWithKeys(fn ($c) => [$c->value => $c->label()])),
@@ -160,6 +169,44 @@ class ExpenseResource extends Resource
             ->bulkActions([]);
     }
 
+    /**
+     * Cədvəlin altı. «Xərc cəmi» Maliyyə icmalındakı «Ofis xərcləri» ilə EYNİ
+     * qaydadır (`ExpenseStatus::costBearing()` — rədd edilənlər xaric). Əvvəl tək
+     * «Cəm» rədd edilmiş xərcləri də toplayırdı: ay süzgəcində 100 ₼ təsdiqlənmiş
+     * + 800 ₼ rədd edilmiş = «Cəm 900 ₼», icmal isə həmin ay üçün 100 ₼ deyirdi.
+     * Rədd edilənlər ayrıca sətirdədir ki, cəmlər tutuşdurulsun.
+     *
+     * @return array<int, Tables\Columns\Summarizers\Sum>
+     */
+    public static function amountSummaries(): array
+    {
+        $money = fn ($state): string => Money::format($state);
+
+        return [
+            Tables\Columns\Summarizers\Sum::make('cost')
+                ->label('Xərc cəmi (rədd edilənlər xaric)')
+                ->formatStateUsing($money)
+                ->query(fn (QueryBuilder $query) => $query->whereIn('status', ExpenseStatus::costBearing())),
+            Tables\Columns\Summarizers\Sum::make('rejected')
+                ->label('Rədd edilib')
+                ->formatStateUsing($money)
+                ->query(fn (QueryBuilder $query) => $query->where('status', ExpenseStatus::Rejected->value)),
+        ];
+    }
+
+    public static function whereInMonth(Builder $query, ?string $month): Builder
+    {
+        if (blank($month) || ! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+            return $query;
+        }
+
+        $start = CarbonImmutable::createFromFormat('Y-m-d H:i:s', $month.'-01 00:00:00', config('app.timezone'));
+
+        return $query
+            ->whereDate('date', '>=', $start->toDateString())
+            ->whereDate('date', '<=', $start->endOfMonth()->toDateString());
+    }
+
     public static function getPages(): array
     {
         return [
@@ -167,19 +214,5 @@ class ExpenseResource extends Resource
             'create' => Pages\CreateExpense::route('/create'),
             'edit' => Pages\EditExpense::route('/{record}/edit'),
         ];
-    }
-
-    public static function getEloquentQuery(): Builder
-    {
-        $query = parent::getEloquentQuery();
-        $user = auth()->user();
-
-        if ($user && AccessMatrix::requiresOwnProject($user)) {
-            $query->whereHas('project', fn (Builder $project) => $project
-                ->where('manager_user_id', $user->id)
-                ->orWhereHas('members', fn (Builder $member) => $member->whereKey($user->id)));
-        }
-
-        return $query;
     }
 }

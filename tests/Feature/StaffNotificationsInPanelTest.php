@@ -6,7 +6,6 @@ use App\Enums\TaskStatus;
 use App\Models\Task;
 use App\Notifications\TaskAssigned;
 use App\Notifications\TaskOverdue;
-use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\StudioWorld;
 use Tests\TestCase;
@@ -27,7 +26,7 @@ class StaffNotificationsInPanelTest extends TestCase
         $studio = StudioWorld::make('notif');
         $designer = $studio->user('designer');
 
-        $task = app(TenantContext::class)->actingAs($studio->tenant->id, fn () => Task::create([
+        $task = value(fn () => Task::create([
             'project_id' => $studio->project->id,
             'stage_id' => $studio->stage->id,
             'title' => 'Ölçmə aparmaq',

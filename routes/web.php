@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\Staff\ChatController;
+use App\Http\Controllers\Staff\DocumentController;
 use App\Http\Controllers\Staff\FileController;
 use App\Http\Controllers\Staff\MaterialController;
+use App\Http\Controllers\Staff\ProcurementFileController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => view('landing'))->name('landing');
@@ -37,6 +39,17 @@ Route::middleware(['auth:web'])->get('/materials/versions/{version}/files/{index
     ->whereNumber('index')
     ->middleware('throttle:staff-write')
     ->name('materials.download');
+
+// Komplektasiya faylları (Excel/PDF) — qapalı diskdən, policy ilə.
+Route::middleware(['auth:web'])->get('/procurement-files/versions/{version}/files/{index}', [ProcurementFileController::class, 'download'])
+    ->whereNumber(['version', 'index'])
+    ->middleware('throttle:staff-write')
+    ->name('procurement-files.download');
+
+// Sənədlər (müqavilə, akt və s.) — policy ilə, public disk URL-i yox.
+Route::middleware(['auth:web'])->get('/documents/{document}/download', [DocumentController::class, 'download'])
+    ->middleware('throttle:staff-write')
+    ->name('documents.download');
 
 // Unified staff calendar feed (TZ §8.7) — consumed by the Filament Calendar page.
 Route::middleware(['auth:web'])->get('/calendar/events', [CalendarController::class, 'events'])
