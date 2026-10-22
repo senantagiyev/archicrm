@@ -34,6 +34,7 @@ class AdminPanelProvider extends PanelProvider
             ->path(config('app.admin_path'))
             ->login(Login::class)
             ->brandName('ARCHI')
+            ->favicon(asset('favicon.svg'))
             ->font('Inter')
             ->colors([
                 'primary' => Color::hex('#111111'),

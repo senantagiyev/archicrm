@@ -1,24 +1,28 @@
-<!DOCTYPE html>
-<html lang="{{ app()->getLocale() }}">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ t('portal.login_title') }} — Archi CRM</title>
-    <meta name="description" content="Archi CRM müştəri portalına giriş.">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
-    @vite('resources/css/app.css')
-</head>
-<body class="flex min-h-screen flex-col bg-gray-soft2 text-ink antialiased">
+@php
+    // Tərcümə + ehtiyat mətn: açar bazada hələ yoxdursa (TranslationSeeder işlədilməyib)
+    // xam açar yox, Azərbaycan mətni görünür.
+    $tx = function (string $key, string $fallback): string {
+        $value = t($key);
 
-    <header class="border-b border-black/8 bg-card">
-        <div class="mx-auto flex h-[74px] max-w-[1120px] items-center justify-between px-6">
-            <a href="{{ route('landing') }}"><x-archi-logo /></a>
-            <a href="{{ route('entry') }}" class="text-helper font-medium text-black/60 transition-colors hover:text-ink">Geri</a>
-        </div>
-    </header>
-
+        return is_string($value) && $value !== '' && $value !== $key ? $value : $fallback;
+    };
+@endphp
+<x-public-layout
+    :title="t('portal.login_title').' — Archi CRM'"
+    :description="$tx('portal.login_meta_description', 'Archi CRM müştəri portalına giriş.')"
+    page="login"
+    :lang="app()->getLocale()"
+    :smooth="false"
+    :nav="[[$tx('portal.back', 'Geri'), route('entry')]]"
+    :labels="[
+        'skip' => $tx('portal.skip_to_content', 'Əsas məzmuna keç'),
+        'home' => $tx('portal.public_home_label', 'Ana səhifə'),
+        'nav' => $tx('portal.public_main_nav', 'Əsas naviqasiya'),
+        'menu' => $tx('portal.public_menu', 'Menyu'),
+        'city' => $tx('portal.public_clock_city', 'Bakı'),
+        'tagline' => $tx('portal.public_footer_tagline', 'Memarlıq bürosu üçün idarəetmə sistemi'),
+    ]"
+>
     @php
         $recaptchaSiteKey = config('services.recaptcha.site_key');
         // Hansı tab açıq qalsın: link göndəriləndən sonra və ya link formasında
@@ -27,107 +31,136 @@
         $mode = in_array($mode, ['password', 'link'], true) ? $mode : 'password';
     @endphp
 
-    <main class="flex flex-1 items-center justify-center px-6 py-16">
-        <div class="w-full max-w-[440px] rounded-[18px] border border-black/8 bg-card p-8 shadow-[0_1px_2px_rgba(0,0,0,.04),0_18px_50px_-24px_rgba(0,0,0,.18)] sm:p-10">
-            <span class="inline-flex items-center gap-2 text-helper font-semibold text-black/60">
-                <span class="h-2 w-2 rounded-[2px] bg-yellow"></span>Müştəri portalı
-            </span>
-            <h1 class="mt-4 font-b2b text-heading font-semibold tracking-normal">{{ t('portal.login_title') }}</h1>
+    <section class="login">
+        {{-- Sol: çərçivəli çertyoj — CAD kursoru + eskiz → render açılışı --}}
+        <div class="login-art" aria-hidden="true">
+            <i class="plus plus--tl"></i><i class="plus plus--tr"></i><i class="plus plus--bl"></i><i class="plus plus--br"></i>
+            <span class="coord coord--tl mono-xs">ARCHI / Portal</span>
+            <span class="coord coord--tr mono-xs">[0,0]</span>
+            <span class="coord coord--bl mono-xs">M 1:100</span>
+            <span class="coord coord--br mono-xs">A · B · C · D</span>
+            <div class="login-draw cad" data-cad data-cursor="hidden" data-login-draw>
+                <x-public.building id="login" class="login-bldg" :hotspots="true" />
+                <div class="cad-ui">
+                    <i class="cad-x"></i><i class="cad-y"></i>
+                    <span class="cad-read mono-xs" data-cad-read>X:0000 Y:0000</span>
+                    <div class="cad-sel" data-cad-sel></div>
+                    <div class="cad-card" data-cad-card><span class="mono-xs" data-cad-dims></span></div>
+                </div>
+            </div>
+        </div>
+
+        {{-- Sağ: giriş forması --}}
+        <div class="login-panel">
+            <p class="eyebrow mono-s" data-intro-fade><span class="sq" aria-hidden="true"></span>{{ $tx('portal.client_portal', 'Müştəri portalı') }}</p>
+            <h1 class="h-login" data-intro-lines>{{ t('portal.login_title') }}</h1>
 
             @if (session('status'))
-                <div class="mt-5 rounded-ds-lg border border-ok/30 bg-ok-soft px-4 py-3 text-helper font-medium text-ok">
-                    {{ session('status') }}
+                <div class="note note--ok" role="status">
+                    <span class="mono-xs" aria-hidden="true">OK</span>
+                    <p>{{ session('status') }}</p>
                 </div>
             @endif
 
             @if ($errors->any())
-                <div class="mt-5 rounded-ds-lg border border-error/30 bg-error-soft px-4 py-3 text-helper font-medium text-error">
-                    {{ $errors->first() }}
+                <div class="note note--err" role="alert" id="login-error">
+                    <span class="mono-xs" aria-hidden="true">!</span>
+                    <p>{{ $errors->first() }}</p>
                 </div>
             @endif
 
             {{-- İki giriş yolu — eyni hesab, müştəri hansı rahatdırsa --}}
-            <div class="mt-7 grid grid-cols-2 gap-1 rounded-ds-lg bg-neutral-soft p-1" role="tablist" data-login-tabs>
-                <button type="button" role="tab" data-login-tab="password" aria-selected="{{ $mode === 'password' ? 'true' : 'false' }}"
-                    class="h-10 rounded-ds text-helper font-semibold transition-colors aria-selected:bg-card aria-selected:text-ink aria-selected:shadow-sm text-black/55">
-                    {{ t('portal.login_password_tab') }}
+            <div class="ltabs" role="tablist" data-login-tabs data-intro-up>
+                <button type="button" role="tab" id="tab-password" aria-controls="panel-password" data-login-tab="password" aria-selected="{{ $mode === 'password' ? 'true' : 'false' }}" tabindex="{{ $mode === 'password' ? '0' : '-1' }}" class="ltab">
+                    <span class="mono-xs" aria-hidden="true">01</span>{{ t('portal.login_password_tab') }}
                 </button>
-                <button type="button" role="tab" data-login-tab="link" aria-selected="{{ $mode === 'link' ? 'true' : 'false' }}"
-                    class="h-10 rounded-ds text-helper font-semibold transition-colors aria-selected:bg-card aria-selected:text-ink aria-selected:shadow-sm text-black/55">
-                    {{ t('portal.login_link_tab') }}
+                <button type="button" role="tab" id="tab-link" aria-controls="panel-link" data-login-tab="link" aria-selected="{{ $mode === 'link' ? 'true' : 'false' }}" tabindex="{{ $mode === 'link' ? '0' : '-1' }}" class="ltab">
+                    <span class="mono-xs" aria-hidden="true">02</span>{{ t('portal.login_link_tab') }}
                 </button>
+                <i class="ltabs-ind" aria-hidden="true"></i>
             </div>
 
             {{-- Şifrə ilə --}}
-            <form method="post" action="{{ route('portal.login.password') }}" class="mt-6 space-y-4" data-login-panel="password" data-recaptcha-form @if ($mode !== 'password') hidden @endif>
+            <form method="post" action="{{ route('portal.login.password') }}" class="lform" id="panel-password" role="tabpanel" aria-labelledby="tab-password" data-login-panel="password" data-recaptcha-form>
                 @csrf
                 <input type="hidden" name="mode" value="password">
-                <p class="text-body leading-relaxed text-black/60">{{ t('portal.login_password_hint') }}</p>
-                <div>
-                    <label for="pw_email" class="mb-1.5 block text-helper font-semibold">{{ t('portal.email') }}</label>
-                    <input id="pw_email" name="email" type="email" required autocomplete="username"
-                        value="{{ old('mode') === 'password' ? old('email') : '' }}"
-                        class="h-12 w-full rounded-ds border border-black/15 px-3.5 text-body outline-none transition-colors focus:border-ink">
+                <p class="lform-hint">{{ t('portal.login_password_hint') }}</p>
+                <div class="field">
+                    <label for="pw_email" class="field-label mono-xs">{{ t('portal.email') }}</label>
+                    <input id="pw_email" name="email" type="email" required autocomplete="username" @if ($errors->any() && $mode === 'password') aria-invalid="true" aria-describedby="login-error" @endif
+                        value="{{ old('mode') === 'password' ? old('email') : '' }}" class="field-input">
                 </div>
-                <div>
-                    <label for="pw_password" class="mb-1.5 block text-helper font-semibold">{{ t('portal.password') }}</label>
-                    <input id="pw_password" name="password" type="password" required autocomplete="current-password"
-                        class="h-12 w-full rounded-ds border border-black/15 px-3.5 text-body outline-none transition-colors focus:border-ink">
+                <div class="field">
+                    <label for="pw_password" class="field-label mono-xs">{{ t('portal.password') }}</label>
+                    <input id="pw_password" name="password" type="password" required autocomplete="current-password" class="field-input">
                 </div>
-                <label class="flex items-center gap-2.5 text-helper text-black/70">
-                    <input type="checkbox" name="remember" value="1" class="h-4 w-4 rounded-[4px] border-black/30">
-                    {{ t('portal.remember_me') }}
+                <label class="check">
+                    <input type="checkbox" name="remember" value="1">
+                    <span>{{ t('portal.remember_me') }}</span>
                 </label>
                 @if ($recaptchaSiteKey)
                     <input type="hidden" name="g-recaptcha-response" data-recaptcha-token>
                 @endif
-                <button class="ui-btn ui-btn-dark h-12 w-full text-body font-semibold" data-hover="true">
-                    {{ t('portal.login_button') }}
-                </button>
-                <p class="text-helper leading-relaxed text-black/55">{{ t('portal.login_no_password') }}</p>
+                <x-public.btn type="submit" variant="ink" class="pbtn--block" data-submit>{{ t('portal.login_button') }}</x-public.btn>
+                <p class="lform-foot">{{ t('portal.login_no_password') }}</p>
             </form>
 
             {{-- Link ilə (parolsuz) --}}
-            <form method="post" action="{{ route('portal.login-link') }}" class="mt-6 space-y-4" data-login-panel="link" data-recaptcha-form @if ($mode !== 'link') hidden @endif>
+            <form method="post" action="{{ route('portal.login-link') }}" class="lform" id="panel-link" role="tabpanel" aria-labelledby="tab-link" data-login-panel="link" data-recaptcha-form>
                 @csrf
                 <input type="hidden" name="mode" value="link">
-                <p class="text-body leading-relaxed text-black/60">{{ t('portal.login_hint') }}</p>
-                <div>
-                    <label for="link_email" class="mb-1.5 block text-helper font-semibold">{{ t('portal.email') }}</label>
-                    <input id="link_email" name="email" type="email" required autocomplete="email"
-                        value="{{ old('mode') === 'link' ? old('email') : '' }}"
-                        class="h-12 w-full rounded-ds border border-black/15 px-3.5 text-body outline-none transition-colors focus:border-ink">
+                <p class="lform-hint">{{ t('portal.login_hint') }}</p>
+                <div class="field">
+                    <label for="link_email" class="field-label mono-xs">{{ t('portal.email') }}</label>
+                    <input id="link_email" name="email" type="email" required autocomplete="email" @if ($errors->any() && $mode === 'link') aria-invalid="true" aria-describedby="login-error" @endif
+                        value="{{ old('mode') === 'link' ? old('email') : '' }}" class="field-input">
                 </div>
                 @if ($recaptchaSiteKey)
                     <input type="hidden" name="g-recaptcha-response" data-recaptcha-token>
                 @endif
-                <button class="ui-btn ui-btn-dark h-12 w-full text-body font-semibold" data-hover="true">
-                    {{ t('portal.send_login_link') }}
-                </button>
-                <p class="text-helper leading-relaxed text-black/55">{{ t('portal.login_no_link') }}</p>
+                <x-public.btn type="submit" variant="ink" class="pbtn--block" data-submit>{{ t('portal.send_login_link') }}</x-public.btn>
+                <p class="lform-foot">{{ t('portal.login_no_link') }}</p>
             </form>
 
             @if ($recaptchaSiteKey)
-                <p class="mt-4 text-helper leading-relaxed text-black/45">Bu sayt Google reCAPTCHA ilə qorunur.</p>
+                <p class="lform-captcha mono-xs">{{ $tx('portal.recaptcha_note', 'Bu sayt Google reCAPTCHA ilə qorunur.') }}</p>
             @endif
-        </div>
-    </main>
 
-    <footer class="border-t border-black/8 py-6 text-center text-helper text-black/55">
-        © {{ date('Y') }} Archi CRM
-    </footer>
+            <a class="u-link mono-s login-back" href="{{ route('entry') }}"><span aria-hidden="true">←</span> {{ $tx('portal.back', 'Geri') }}</a>
+        </div>
+    </section>
 
     <script>
-        // Tab keçidi — JS-siz də hər iki forma işləyir (yalnız ikisi birdən görünərdi).
+        // Tab keçidi. Formalar serverdə GİZLƏDİLMİR — JS-siz ikisi də görünür və
+        // işləyir; aktiv olmayan panel burada, ilk rənglənmədən əvvəl gizlənir.
         (() => {
             const tabs = document.querySelectorAll('[data-login-tab]');
             const panels = document.querySelectorAll('[data-login-panel]');
-            tabs.forEach((tab) => tab.addEventListener('click', () => {
+            const initial = @json($mode);
+            panels.forEach((p) => { p.hidden = p.dataset.loginPanel !== initial; });
+            const select = (tab) => {
                 const mode = tab.dataset.loginTab;
-                tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+                tabs.forEach((t) => {
+                    t.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+                    t.tabIndex = t === tab ? 0 : -1;
+                });
                 panels.forEach((p) => { p.hidden = p.dataset.loginPanel !== mode; });
-                panels.forEach((p) => { if (!p.hidden) p.querySelector('input[type=email]')?.focus(); });
-            }));
+            };
+            tabs.forEach((tab, i) => {
+                tab.addEventListener('click', () => {
+                    select(tab);
+                    panels.forEach((p) => { if (!p.hidden) p.querySelector('input[type=email]')?.focus(); });
+                });
+                // WAI-ARIA tab nümunəsi: ox düymələri / Home / End tablar arasında keçir.
+                tab.addEventListener('keydown', (e) => {
+                    const last = tabs.length - 1;
+                    const to = { ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last }[e.key];
+                    if (to === undefined) return;
+                    e.preventDefault();
+                    select(tabs[to]);
+                    tabs[to].focus();
+                });
+            });
         })();
     </script>
 
@@ -154,5 +187,4 @@
             })();
         </script>
     @endif
-</body>
-</html>
+</x-public-layout>

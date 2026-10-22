@@ -45,6 +45,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <x-favicons />
     <title>{{ $title ? $title.' — ' : '' }}ARCHI</title>
     {{-- Tema CSS-dən ƏVVƏL təyin olunur: sonra qoysaq səhifə bir an açıq
          rənglə görünüb tündə keçərdi («flash of wrong theme»). Seçim yoxdursa
