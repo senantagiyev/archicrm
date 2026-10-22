@@ -16,7 +16,7 @@ səhifələri, controller və route-lar dəyişməyib.
 | `resources/views/components/public/loader.blade.php` | Landing loader-i |
 | `resources/views/components/public/btn.blade.php` | `<x-public.btn>` — piksel doldurma, mətn yuvarlanması, ox dəyişməsi, yükləmə spinneri |
 | `resources/css/public.css` | Bütün ictimai üslublar (tokenlər `:root`-da). `app.css` toxunulmayıb, yanında yüklənir |
-| `resources/js/public/*.js` | `main.js` (giriş), `env.js`, `chrome.js` (saat, başlıq, kursor, maqnit), `transition.js`, `intro.js` (giriş + loader), `scroll.js` (reveal-lər, scrub, mask, pin), `cad.js` |
+| `resources/js/public/*.js` | **Nüvə** (hər üç səhifə, ~86 KB / 33 KB gzip): `main.js` (giriş), `env.js`, `chrome.js` (saat, başlıq — doğma scroll, kursor, maqnit), `transition.js`, `intro.js` (giriş sətirləri), `cad.js`. **Landing chunk-ı** (yalnız `/`, `main.js`-dən dinamik `import()`, ~75 KB / 28 KB gzip): `landing.js` (Lenis + ScrollTrigger), `scroll.js` (reveal-lər, scrub, mask, pin), `loader.js`. Chunk yalnız səhifədə scroll səhnəsi (`data-lines/up/scrub/ink/proc/settle`) və ya loader varsa yüklənir |
 | `resources/images/pixel-mask.svg` | 20 kadrlıq piksel-dither sprite (generator: `node scripts/pixel-mask.mjs`) |
 | `tests/Feature/PublicPagesRedesignTest.php` | Google Fonts yoxdur, `no-js` bayrağı, login forması müqaviləsi, reCAPTCHA qeydi |
 
@@ -37,7 +37,7 @@ Geist Mono `ə Ə ğ Ğ ı İ ş Ş ç Ç ö Ö ü Ü` və kiril hərflərini ə
    başlıq SplitText sətirləri maskadan qalxır, bloklar qalxır, xətlər «cızılır».
 4. **Hero CAD baxışı**: kəsik nişangah, canlı `X:0000 Y:0000`, sürükləyib sahə seçmə
    (sarı yarımşəffaf çərçivə) və qeyd kartı. Login-də də var.
-5. **Lenis** yumşaq scroll (login-də yox) + `#keçidlər` üçün yumşaq scroll və fokus.
+5. **Lenis** yumşaq scroll (yalnız landing) + `#keçidlər` üçün yumşaq scroll və fokus.
 6. **Scroll reveal-lər**: sətir açılışı (`data-lines`), blok qalxması (`data-up`, batch),
    ikonların qələmlə çəkilməsi, portal maketinin «oturması».
 7. **Rənglənən abzas** (`data-scrub`) — hərf-hərf boz → mürəkkəb; ekran oxuyucu üçün `sr-only` nüsxə.
@@ -76,7 +76,7 @@ Geist Mono `ə Ə ğ Ğ ı İ ş Ş ç Ç ö Ö ü Ü` və kiril hərflərini ə
 ## Necə tənzimləmək
 
 - Rənglər / ölçülər: `public.css` başındakı `:root` tokenləri (`--paper`, `--ink`, `--yellow`, `--fi`, `--hdr-h`, `--pad`).
-- Loader müddəti: `intro.js` → `runLoader()` (stagger `amount`, sayğac keyframe-ləri), sürətləndirmə `tl.timeScale(7)`.
+- Loader müddəti: `loader.js` → `runLoader()` (çertyoj şrifti gözləmir, başlıq/jurnal gözləyir) (stagger `amount`, sayğac keyframe-ləri), sürətləndirmə `tl.timeScale(7)`.
   Yenidən görmək üçün: `sessionStorage.removeItem('archi:loader')`.
 - Piksel doldurma: `scripts/pixel-mask.mjs`-də `SWEEP` (0 = təsadüfi dither, 1 = sərt soldan-sağa) → `node scripts/pixel-mask.mjs`.
 - Pin uzunluğu: `scroll.js` → `processPin()` → `end: += innerHeight * 4`.

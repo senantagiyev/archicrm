@@ -127,7 +127,11 @@ body.pub {
   background: var(--ink);
   -webkit-mask: var(--pixel) 0 0 / 2000% 100% no-repeat;
   mask: var(--pixel) 0 0 / 2000% 100% no-repeat;
-  transition: mask-position 0.58s steps(19), -webkit-mask-position 0.58s steps(19);
+  /* Sükunətdə qat GİZLİDİR (maskanın 0-cı kadrı onsuz da şəffafdır): axe və
+     mask-image dəstəkləməyən brauzer tünd/sarı qatı mətnin fonu saymasın.
+     Hover bitəndə visibility doldurma geri çəkildikdən SONRA (0.58 s) sönür. */
+  visibility: hidden;
+  transition: mask-position 0.58s steps(19), -webkit-mask-position 0.58s steps(19), visibility 0s linear 0.58s;
 }
 .roll { position: relative; display: block; overflow: hidden; line-height: 1.25; }
 .roll-a, .roll-b { display: block; transition: transform 0.5s var(--e-out); }
@@ -162,7 +166,7 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .hdr-nav { display: flex; }
 .hdr-link:hover, .hdr-link:focus-visible { color: var(--paper); }
 .hdr-link:hover .pfill, .hdr-link:focus-visible .pfill,
-.hdr-cta:hover .pfill, .hdr-cta:focus-visible .pfill { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+.hdr-cta:hover .pfill, .hdr-cta:focus-visible .pfill { -webkit-mask-position: 100% 0; mask-position: 100% 0; visibility: visible; transition-delay: 0s; }
 .hdr-link:hover .roll-a, .hdr-cta:hover .roll-a, .hdr-link:focus-visible .roll-a, .hdr-cta:focus-visible .roll-a { transform: translateY(-105%); }
 .hdr-link:hover .roll-b, .hdr-cta:hover .roll-b, .hdr-link:focus-visible .roll-b, .hdr-cta:focus-visible .roll-b { transform: none; }
 .hdr-link:focus-visible, .hdr-cta:focus-visible { outline-offset: -4px; outline-color: var(--yellow); }
@@ -240,7 +244,7 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .pbtn-arr { grid-area: 1 / 1; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 0.5s var(--e-out), opacity 0.2s; }
 .pbtn-arr--b { transform: translateX(-220%); }
 .pbtn-spin { position: absolute; right: 0; top: 0; bottom: 0; width: var(--h); display: none; place-items: center; font: 600 16px/1 var(--f-mono); }
-.pbtn:hover .pbtn-fill, .pbtn:focus-visible .pbtn-fill, .pbtn.is-loading .pbtn-fill { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+.pbtn:hover .pbtn-fill, .pbtn:focus-visible .pbtn-fill, .pbtn.is-loading .pbtn-fill { -webkit-mask-position: 100% 0; mask-position: 100% 0; visibility: visible; transition-delay: 0s; }
 .pbtn:hover .pbtn-roll:not(.pbtn-roll--b), .pbtn:focus-visible .pbtn-roll:not(.pbtn-roll--b) { transform: translateY(calc(var(--h) * -0.75)); }
 .pbtn:hover .pbtn-roll--b, .pbtn:focus-visible .pbtn-roll--b { transform: none; }
 .pbtn:hover .pbtn-arr, .pbtn:focus-visible .pbtn-arr { transform: translateX(220%); }
@@ -431,6 +435,9 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .proc.is-pinned .proc-num { margin-bottom: auto; font-size: clamp(120px, 15vw, 260px); }
 .proc.is-pinned .proc-num small { font-size: 13px; margin-top: 14px; }
 .proc.is-pinned .proc-progress { display: block; }
+/* «Konsept» addımında divarlar ekran kənarından uçur — uçuş plan sahəsi ilə
+   kəsilir, sol sütundakı mətnin üstündən KEÇMİR. */
+.proc.is-pinned .proc-art { overflow: hidden; overflow: clip; }
 
 .plan text { font: 500 10px var(--f-mono); fill: var(--ink-3); stroke: none; letter-spacing: 0.04em; }
 .pl-dash { stroke: var(--line); stroke-width: 1; stroke-dasharray: 8 5; }
@@ -475,12 +482,15 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .sheet-chat p { padding: 8px 10px; border: 1px solid var(--line); background: #fbfbf7; font-size: 13px; line-height: 1.4; }
 
 .demo-anim { animation-duration: 10s; animation-timing-function: ease; animation-iteration-count: infinite; animation-fill-mode: both; }
-@keyframes d-bar { 0%, 4% { width: 12%; } 22%, 92% { width: 68%; } 100% { width: 12%; } }
-@keyframes d-card { 0%, 24% { opacity: 0; transform: translateY(10px); } 32%, 90% { opacity: 1; transform: translateY(0); } 97%, 100% { opacity: 0; transform: translateY(10px); } }
-@keyframes d-tap { 0%, 38% { opacity: 0; transform: scale(.5); } 43% { opacity: .9; transform: scale(1); } 47% { opacity: .9; transform: scale(.8); } 52%, 100% { opacity: 0; transform: scale(1); } }
-@keyframes d-btn-wait { 0%, 47% { opacity: 1; } 51%, 96% { opacity: 0; } 100% { opacity: 1; } }
-@keyframes d-btn-done { 0%, 48% { opacity: 0; } 52%, 95% { opacity: 1; } 99%, 100% { opacity: 0; } }
-@keyframes d-chat { 0%, 62% { opacity: 0; transform: translateY(12px); } 70%, 90% { opacity: 1; transform: translateY(0); } 97%, 100% { opacity: 0; transform: translateY(12px); } }
+/* 10 s dövr: kart ilk ~0.8 s-də girir (əvvəl 2.4 s boş idi), toxunuş ~2.4 s,
+   çat ~4.2 s, sonra tam vəziyyət ~5 s saxlanılır. Boş an yalnız dövrün
+   sonundakı qısa keçiddir (~0.5 s). */
+@keyframes d-bar { 0%, 2% { width: 12%; } 18%, 94% { width: 68%; } 100% { width: 12%; } }
+@keyframes d-card { 0%, 1% { opacity: 0; transform: translateY(10px); } 8%, 94% { opacity: 1; transform: translateY(0); } 99%, 100% { opacity: 0; transform: translateY(10px); } }
+@keyframes d-tap { 0%, 20% { opacity: 0; transform: scale(.5); } 24% { opacity: .9; transform: scale(1); } 28% { opacity: .9; transform: scale(.8); } 33%, 100% { opacity: 0; transform: scale(1); } }
+@keyframes d-btn-wait { 0%, 27% { opacity: 1; } 31%, 97% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes d-btn-done { 0%, 28% { opacity: 0; } 32%, 96% { opacity: 1; } 99%, 100% { opacity: 0; } }
+@keyframes d-chat { 0%, 38% { opacity: 0; transform: translateY(12px); } 45%, 94% { opacity: 1; transform: translateY(0); } 99%, 100% { opacity: 0; transform: translateY(12px); } }
 .d-bar-fill { width: 12%; animation-name: d-bar; }
 .d-card { opacity: 0; animation-name: d-card; }
 .d-tap { opacity: 0; animation-name: d-tap; }
@@ -503,7 +513,12 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
   position: relative; flex: 1; display: flex; justify-content: center;
   padding: 3vw 0 2vw;
   font: 700 clamp(84px, 20vw, 380px)/0.82 'Geist', var(--f-sans); letter-spacing: -0.04em;
-  color: transparent; -webkit-text-stroke: 1px var(--ink);
+  /* Tək kontur: şriftin H-dakı kimi üst-üstə düşən konturları stroke-da daxili
+     xətlər verirdi. 2px stroke ƏVVƏL, kağız rəngli doldurma ÜSTDƏN çəkilir
+     (paint-order) — daxili xətlər və stroke-un daxili yarısı örtülür, xaricdə
+     1px kontur qalır. darken: kağız doldurma fonu (dən, kəsik xətlər) örtmür. */
+  color: var(--paper); -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill;
+  mix-blend-mode: darken;
   transition: color 0.5s var(--e-out);
 }
 .pfoot-ch + .pfoot-ch { border-left: 1px dashed var(--line); }
@@ -541,6 +556,17 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .bp-title { font: 620 clamp(20px, 1.7vw, 26px)/1.12 var(--f-sans); letter-spacing: var(--tr-title); text-transform: uppercase; transition: transform 0.5s var(--e-out); }
 .bp-card:hover .bp-title { transform: translateX(8px); }
 .bp-text { margin-top: 10px; max-width: 42ch; color: var(--ink-3); font-size: 15px; letter-spacing: 0.005em; }
+/* Desktop: kartlar sütunun hündürlüyünü bölüşür (flex: 1) — əvvəl ikon və başlıq
+   aşağıda, üstdə ~130px boşluq qalırdı. İndi yuxarı sıra: indeks + ikon,
+   aşağıda başlıq və mətn; kart «çertyoj vərəqi» kimi iki kənardan bağlanır. */
+@media (min-width: 1024px) {
+  .bp-card { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: start; gap: 0 20px; padding: 18px var(--pad) 30px; }
+  .bp-idx { position: static; grid-area: 1 / 1; justify-self: start; margin-left: -5px; }
+  .bp-ico { grid-area: 1 / 2; }
+  .bp-card > div { grid-area: 2 / 1 / 3 / -1; align-self: end; padding-top: 28px; }
+  .bp-title { font-size: clamp(22px, 2.2vw, 34px); }
+  .bp-text { max-width: 46ch; font-size: 16px; }
+}
 .entry-strip { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding: 15px var(--pad); color: var(--muted); border-bottom: 1px solid var(--line); }
 
 /* ---- /portal/login -------------------------------------------------------- */
@@ -565,7 +591,7 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .ltabs-ind { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--yellow); transition: transform 0.55s var(--e-out); }
 .ltabs:has([data-login-tab='link'][aria-selected='true']) .ltabs-ind { transform: translateX(100%); }
 .lform { display: flex; flex-direction: column; gap: 18px; }
-.lform:not([hidden]) { animation: panelIn 0.5s var(--e-out); }
+.lpanel:not([hidden]) > .lform { animation: panelIn 0.5s var(--e-out); }
 @keyframes panelIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .lform-hint { color: var(--ink-3); font-size: 15px; }
 .lform-foot { color: var(--muted); font-size: 14px; }
@@ -599,7 +625,7 @@ html .hdr:has(:focus-visible) { transform: none; } /* klaviatura fokusu gizli ba
 .login-back { margin-top: 6px; }
 /* JS-siz: hər iki forma görünür (server gizlətmir), tablar gizlənir */
 .no-js .ltabs { display: none; }
-.no-js .lform + .lform { padding-top: 24px; border-top: 1px solid var(--line); }
+.no-js .lpanel + .lpanel { padding-top: 24px; border-top: 1px solid var(--line); }
 
 /* ---- loader --------------------------------------------------------------- */
 .loader { display: none; position: fixed; inset: var(--fi); z-index: 95; cursor: progress; }
@@ -616,6 +642,9 @@ html.has-loader body { overflow: hidden; }
 .loader-draw .bldg { position: absolute; inset: 0; width: 100%; height: 100%; }
 html.has-loader .loader .bldg-lines > * { stroke-dasharray: 100; stroke-dashoffset: 100; }
 html.has-loader .loader .bldg-axes { opacity: 0; }
+/* Başlıq SplitText ilə şriftlər hazır olanda girir (loader.js) — o vaxta qədər
+   ehtiyat şriftlə «sıçrayış» görünməsin. Çertyoj isə şrifti gözləmir. */
+html.has-loader .loader-title { visibility: hidden; }
 .loader-title { position: absolute; left: var(--pad); bottom: 28px; font: 660 clamp(30px, 3.6vw, 60px)/1 var(--f-sans); letter-spacing: var(--tr-display); word-spacing: var(--ws-display); text-transform: uppercase; }
 .loader-log { position: absolute; right: var(--pad); bottom: 28px; width: min(320px, 40vw); color: var(--ink-3); }
 .loader-log li { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line-2); opacity: 0; }
@@ -629,7 +658,8 @@ html.has-loader .loader .bldg-axes { opacity: 0; }
 .loader-split { position: absolute; left: 0; right: 0; top: 50%; height: 1px; margin-top: -0.5px; background: var(--ink); display: none; }
 
 @media (max-width: 767px) {
-  .loader-log { left: var(--pad); right: auto; bottom: auto; top: 64px; width: auto; }
+  /* top-u loader.js çertyojun altına qoyur (çertyoja yapışmasın); bu, ehtiyatdır. */
+  .loader-log { left: var(--pad); right: var(--pad); bottom: auto; top: 64px; width: auto; }
   .loader-hint { display: none; }
   .loader-meta span:nth-child(2) { display: none; }
 }
@@ -745,3 +775,32 @@ html.is-animating [data-intro-bar] { transform: scaleX(0); }
   .hero-strip { grid-template-columns: minmax(0, 6fr) minmax(0, 3fr) minmax(0, 3fr); }
   .pbtn-label, .pbtn-roll--b { padding: 0 16px; }
 }
+
+/* ==========================================================================
+   Dil seçimi (AZ / RU / EN) — public-layout başlığı, POST /locale formu.
+   Görünüş .hdr-cell / .hdr-link-dəndir (piksel doldurma, mətn yuvarlanması);
+   burada yalnız ölçü, düymə sıfırlaması və cari dil işarəsi.
+   ========================================================================== */
+.hdr-lang, .hdr-lang-in { display: flex; align-items: stretch; height: 100%; }
+.hdr-lang .hdr-lang-btn { min-width: 0; padding: 0 14px; justify-content: center; background: none; border-radius: 0; cursor: pointer; }
+.hdr-lang .hdr-lang-btn.is-current { color: var(--ink); font-weight: 600; }
+.hdr-lang .hdr-lang-btn.is-current::after {
+  content: ''; position: absolute; left: 10px; right: 10px; bottom: 9px; height: 2px;
+  background: var(--ink); pointer-events: none;
+}
+/* Mobil: loqo + dil xanaları + menyu 375px-ə sığsın — «Menyu» sözü yalnız ekran
+   oxuyucu üçün qalır, düymədə burger görünür. */
+@media (max-width: 639px) {
+  .hdr-lang .hdr-lang-btn { padding: 0 10px; }
+  .hdr-lang .hdr-lang-btn.is-current::after { left: 7px; right: 7px; }
+  .hdr-menu > summary { min-width: 0; padding: 0 18px; }
+  .hdr-menu > summary > span {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+    clip: rect(0, 0, 0, 0); white-space: nowrap;
+  }
+}
+@media (max-width: 359px) {
+  .hdr-lang .hdr-lang-btn { padding: 0 7px; }
+  .hdr-menu > summary { padding: 0 12px; }
+}
+/* ---- /dil seçimi ---------------------------------------------------------- */

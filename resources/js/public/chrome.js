@@ -1,6 +1,5 @@
 // Başlıq, Bakı saatı, scroll irəliləyişi, kursor kvadratı, maqnit düymələr.
 import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { html, env, $, $$ } from './env.js';
 
 /** Bakı vaxtı — mono xanada canlı saat. JS-siz server vaxtı qalır. */
@@ -15,20 +14,30 @@ export function initClock() {
     window.setInterval(tick, 1000);
 }
 
-/** Scroll irəliləyişi xətti + aşağı scroll-da başlığı gizlətmə. */
+/**
+ * Scroll irəliləyişi xətti + aşağı scroll-da başlığı gizlətmə. Doğma scroll
+ * hadisəsi (Lenis də pəncərəni sürüşdürür) — ScrollTrigger login / giris-də yüklənmir.
+ */
 export function initHeader() {
     const bar = $('.hdr-progress');
     const menu = $('.hdr-menu');
+    let last = window.scrollY;
+    let raf = 0;
 
-    ScrollTrigger.create({
-        start: 0,
-        end: 'max',
-        onUpdate(self) {
-            if (bar) gsap.set(bar, { scaleX: self.progress });
-            const hide = self.direction === 1 && self.scroll() > 180 && !(menu && menu.open);
+    const update = () => {
+        raf = 0;
+        const y = window.scrollY;
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        if (bar) bar.style.transform = `scaleX(${max > 0 ? Math.min(1, Math.max(0, y / max)) : 0})`;
+        if (y !== last) {
+            const hide = y > last && y > 180 && !(menu && menu.open);
             html.classList.toggle('hdr-hidden', hide);
-        },
-    });
+            last = y;
+        }
+    };
+    window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+    window.addEventListener('resize', () => { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+    update();
 
     // Mobil menyuda keçid seçiləndə menyunu bağla.
     menu?.addEventListener('click', (e) => {

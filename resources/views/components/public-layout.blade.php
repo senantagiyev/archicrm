@@ -3,7 +3,8 @@
     'description' => null,
     // landing | entry | login — JS modulları bu dəyərə görə işə düşür
     'page' => 'landing',
-    'lang' => 'az',
+    // <html lang> — ötürülməsə cari dil (SetLocale: sessiyadakı `locale`)
+    'lang' => null,
     // Yalnız landing: ilk ziyarətdə (sessiyada bir dəfə) çertyoj loader-i
     'loader' => false,
     // Lenis yumşaq scroll (login-də söndürülür)
@@ -13,8 +14,8 @@
     // [label, href] — sağdakı sarı xana
     'cta' => null,
     'footer' => 'min',
-    // Çərçivə mətnləri (skip-link, aria, menyu, footer) — lokallaşdırılmış səhifə öz
-    // tərcümələrini ötürür (portal/login → t('portal.*')); qalanlar defolt AZ.
+    // Çərçivə mətnləri (skip-link, aria, menyu, footer). Defolt — t('portal.*')
+    // tərcümələri (açar yoxdursa AZ); səhifə istəsə öz mətnlərini ötürür.
     'labels' => [],
 ])
 @php
@@ -23,14 +24,19 @@
         ->map(fn ($u) => parse_url($u, PHP_URL_PATH) ?: '/')
         ->implode(',');
     $bakuNow = now()->setTimezone('Asia/Baku');
+    $lang = $lang ?: app()->getLocale();
     $labels = array_merge([
-        'skip' => 'Əsas məzmuna keç',
-        'home' => 'Ana səhifə',
-        'nav' => 'Əsas naviqasiya',
-        'menu' => 'Menyu',
-        'city' => 'Bakı',
-        'tagline' => 'Memarlıq bürosu üçün idarəetmə sistemi',
+        'skip' => t_or('portal.skip_to_content', 'Əsas məzmuna keç'),
+        'home' => t_or('portal.public_home_label', 'Ana səhifə'),
+        'nav' => t_or('portal.public_main_nav', 'Əsas naviqasiya'),
+        'menu' => t_or('portal.public_menu', 'Menyu'),
+        'city' => t_or('portal.public_clock_city', 'Bakı'),
+        'tagline' => t_or('portal.public_footer_tagline', 'Memarlıq bürosu üçün idarəetmə sistemi'),
+        'lang' => t_or('public.lang_switch', 'Dil seçimi'),
     ], array_filter($labels));
+    // Dil seçimi portaldakı ilə EYNİ mexanizmdir: POST /locale → sessiya → SetLocale.
+    // Adi <form> + düymələr — JS-siz də işləyir; dil adları öz dilində qalır.
+    $locales = ['az' => 'Azərbaycanca', 'ru' => 'Русский', 'en' => 'English'];
 @endphp
 <!DOCTYPE html>
 <html lang="{{ $lang }}" class="no-js" data-page="{{ $page }}" data-public-paths="{{ $publicPaths }}" @if ($loader) data-loader @endif @if (! $smooth) data-no-smooth @endif>
@@ -98,6 +104,20 @@
                     @endforeach
                 </nav>
             @endif
+            <form class="hdr-lang" method="post" action="{{ route('locale.switch') }}" data-intro-fade>
+                @csrf
+                <div class="hdr-lang-in" role="group" aria-label="{{ $labels['lang'] }}">
+                    @foreach ($locales as $code => $native)
+                        <button type="submit" name="locale" value="{{ $code }}" lang="{{ $code }}"
+                            class="hdr-cell hdr-link hdr-lang-btn{{ $code === $lang ? ' is-current' : '' }}"
+                            @if ($code === $lang) aria-current="true" @endif>
+                            <span class="pfill" aria-hidden="true"></span>
+                            <span class="roll"><span class="roll-a">{{ strtoupper($code) }}</span><span class="roll-b" aria-hidden="true">{{ strtoupper($code) }}</span></span>
+                            <span class="sr-only"> — {{ $native }}</span>
+                        </button>
+                    @endforeach
+                </div>
+            </form>
             @if ($cta)
                 <a class="hdr-cta" href="{{ $cta[1] }}" data-intro-fade>
                     <span class="pfill" aria-hidden="true"></span>

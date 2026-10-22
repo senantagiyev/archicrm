@@ -81,7 +81,9 @@
             </div>
 
             {{-- Şifrə ilə --}}
-            <form method="post" action="{{ route('portal.login.password') }}" class="lform" id="panel-password" role="tabpanel" aria-labelledby="tab-password" data-login-panel="password" data-recaptcha-form>
+            {{-- role="tabpanel" <form>-da icazəli deyil (ARIA in HTML) — panel sarğıdadır. --}}
+            <div class="lpanel" id="panel-password" role="tabpanel" aria-labelledby="tab-password" data-login-panel="password">
+            <form method="post" action="{{ route('portal.login.password') }}" class="lform" data-recaptcha-form>
                 @csrf
                 <input type="hidden" name="mode" value="password">
                 <p class="lform-hint">{{ t('portal.login_password_hint') }}</p>
@@ -104,9 +106,11 @@
                 <x-public.btn type="submit" variant="ink" class="pbtn--block" data-submit>{{ t('portal.login_button') }}</x-public.btn>
                 <p class="lform-foot">{{ t('portal.login_no_password') }}</p>
             </form>
+            </div>
 
             {{-- Link ilə (parolsuz) --}}
-            <form method="post" action="{{ route('portal.login-link') }}" class="lform" id="panel-link" role="tabpanel" aria-labelledby="tab-link" data-login-panel="link" data-recaptcha-form>
+            <div class="lpanel" id="panel-link" role="tabpanel" aria-labelledby="tab-link" data-login-panel="link">
+            <form method="post" action="{{ route('portal.login-link') }}" class="lform" data-recaptcha-form>
                 @csrf
                 <input type="hidden" name="mode" value="link">
                 <p class="lform-hint">{{ t('portal.login_hint') }}</p>
@@ -121,6 +125,7 @@
                 <x-public.btn type="submit" variant="ink" class="pbtn--block" data-submit>{{ t('portal.send_login_link') }}</x-public.btn>
                 <p class="lform-foot">{{ t('portal.login_no_link') }}</p>
             </form>
+            </div>
 
             @if ($recaptchaSiteKey)
                 <p class="lform-captcha mono-xs">{{ $tx('portal.recaptcha_note', 'Bu sayt Google reCAPTCHA ilə qorunur.') }}</p>

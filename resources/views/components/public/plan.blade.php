@@ -20,11 +20,12 @@
         ['v', 170, 250, 60], ['v', 200, 260, 570],
     ];
     $rooms = [
-        ['YATAQ OTAĞI', 70, 70, 227, 157, 183, 150],
-        ['MƏTBƏX', 303, 70, 137, 180, 371, 150],
-        ['HAMAM', 446, 70, 124, 180, 508, 150],
-        ['QONAQ OTAĞI', 70, 233, 370, 177, 255, 330],
-        ['UŞAQ OTAĞI', 446, 256, 124, 154, 508, 340],
+        // Otaq adları — t_or('public.landing.plan_*'), açar yoxdursa AZ.
+        [t_or('public.landing.plan_bedroom', 'YATAQ OTAĞI'), 70, 70, 227, 157, 183, 150],
+        [t_or('public.landing.plan_kitchen', 'MƏTBƏX'), 303, 70, 137, 180, 371, 150],
+        [t_or('public.landing.plan_bathroom', 'HAMAM'), 446, 70, 124, 180, 508, 150],
+        [t_or('public.landing.plan_living', 'QONAQ OTAĞI'), 70, 233, 370, 177, 255, 330],
+        [t_or('public.landing.plan_kids', 'UŞAQ OTAĞI'), 446, 256, 124, 154, 508, 340],
     ];
 @endphp
 <svg {{ $attributes->merge(['class' => 'plan']) }} viewBox="0 0 640 480" fill="none" aria-hidden="true" focusable="false">
@@ -105,7 +106,7 @@
         <g class="pl-stamp">
             <rect x="420" y="434" width="160" height="34"/>
             <path d="M434 451l6 6 12-13" class="pl-ink"/>
-            <text x="462" y="456">TƏSDİQLƏNDİ</text>
+            <text x="462" y="456">{{ t_or('public.landing.plan_approved', 'TƏSDİQLƏNDİ') }}</text>
         </g>
     </g>
 

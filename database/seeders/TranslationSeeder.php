@@ -410,17 +410,162 @@ class TranslationSeeder extends Seeder
                 'diary_entry_status.done' => 'İcra edildi|Выполнено|Done',
                 'diary_entry_status.cancelled' => 'Ləğv edildi|Отменено|Cancelled',
             ],
+            // İctimai səhifələr: landing (/), /giris və ortaq çərçivə (public-layout).
+            // Blade-də t_or('public.…', 'AZ mətni') — açar bazada yoxdursa AZ ehtiyat
+            // mətni görünür. Çoxsətirli başlıqlarda sətirlər "\n" ilə ayrılır (t_lines()).
+            'public' => [
+                'lang_switch' => ['Dil seçimi', 'Выбор языка', 'Language'],
+
+                // Landing — meta, başlıq naviqasiyası
+                'landing.meta_title' => ['Archi CRM — Dizayn bürosu üçün idarəetmə sistemi', 'Archi CRM — система управления для дизайн-бюро', 'Archi CRM — management system for design studios'],
+                'landing.meta_description' => ['Archi CRM — dizayn və memarlıq bürosu üçün idarəetmə sistemi. Layihələr, müştərilər, smeta və təsdiqlər bir yerdə.', 'Archi CRM — система управления для дизайн-студий и архитектурных бюро. Проекты, клиенты, сметы и согласования в одном месте.', 'Archi CRM — a management system for design and architecture studios. Projects, clients, estimates and approvals in one place.'],
+                'landing.nav_features' => ['İmkanlar', 'Возможности', 'Features'],
+                'landing.nav_process' => ['Proses', 'Процесс', 'Process'],
+                'landing.nav_portal' => ['Portal', 'Портал', 'Portal'],
+                'landing.cta' => ['Daxil ol', 'Войти', 'Sign in'],
+                'landing.languages_note' => ['3 dil · AZ / RU / EN', '3 языка · AZ / RU / EN', '3 languages · AZ / RU / EN'],
+
+                // Ticker / loader / funksiya adları
+                'landing.module_projects' => ['Layihələr və mərhələlər', 'Проекты и этапы', 'Projects and stages'],
+                'landing.module_brief' => ['Müştəri brifi', 'Бриф клиента', 'Client brief'],
+                'landing.module_estimate' => ['Smeta', 'Сметы', 'Estimates'],
+                'landing.module_payments' => ['Ödənişlər', 'Платежи', 'Payments'],
+                'landing.module_approvals' => ['Təsdiqlər', 'Согласования', 'Approvals'],
+                'landing.module_chat' => ['Layihə çatı', 'Чат проекта', 'Project chat'],
+                'landing.module_supervision' => ['Müəllif nəzarəti', 'Авторский надзор', 'Design supervision'],
+                'landing.module_documents' => ['Sənədlər', 'Документы', 'Documents'],
+                'landing.module_portal' => ['Müştəri portalı', 'Клиентский портал', 'Client portal'],
+
+                // Hero
+                'landing.sheet_facade' => ['Vərəq A-01 · Fasad', 'Лист A-01 · Фасад', 'Sheet A-01 · Elevation'],
+                'landing.cad_label' => ['Seçim', 'Выделение', 'Selection'],
+                'landing.cad_tip' => ['Sürüklə — sahə seç', 'Потяните — выделите область', 'Drag to select an area'],
+                'landing.cad_card' => ['Qeydlər, şərhlər və təsdiqlər layihənin içində qalır.', 'Заметки, комментарии и согласования остаются внутри проекта.', 'Notes, comments and approvals stay inside the project.'],
+                'landing.hero_title' => ["Daha güclü əlaqələr.\nDaha böyük layihələr.", "Крепче связи.\nКрупнее проекты.", "Stronger ties.\nBigger projects."],
+                'landing.hero_lead' => ['Layihələr, müştərilər, smeta və təsdiqlər — memarlıq bürosunun bütün işi bir yerdə.', 'Проекты, клиенты, сметы и согласования — вся работа архитектурного бюро в одном месте.', 'Projects, clients, estimates and approvals — all of an architecture studio’s work in one place.'],
+
+                // Sistem haqqında
+                'landing.section_cut' => ['Kəsik 1–1', 'Разрез 1–1', 'Section 1–1'],
+                'landing.sketch_render' => ['Eskiz → render', 'Эскиз → рендер', 'Sketch → render'],
+                'landing.about_label' => ['Sistem haqqında', 'О системе', 'About the system'],
+                'landing.about_text' => ['Brifdən müəllif nəzarətinə qədər — layihənin hər addımı bir sistemdədir. Komanda tapşırıqları görür, müştəri öz portalından izləyir, qərarlar isə tarixi ilə saxlanılır.', 'От брифа до авторского надзора — каждый шаг проекта в одной системе. Команда видит свои задачи, клиент следит за работой в личном портале, а решения сохраняются с датой.', 'From brief to design supervision, every step of the project lives in one system. The team sees its tasks, the client follows along in their own portal, and every decision is saved with its date.'],
+                'landing.how_it_works' => ['Necə işləyir', 'Как это работает', 'How it works'],
+                'landing.meta_for_whom' => ['Kimin üçün', 'Для кого', 'Who it’s for'],
+                'landing.meta_for_whom_value' => ['Dizayn və memarlıq büroları', 'Дизайн-студии и архитектурные бюро', 'Design and architecture studios'],
+                'landing.meta_participants' => ['İştirakçılar', 'Участники', 'Participants'],
+                'landing.meta_participants_value' => ['Komanda və müştəri', 'Команда и клиент', 'The team and the client'],
+                'landing.meta_languages' => ['Dillər', 'Языки', 'Languages'],
+
+                // İmkanlar
+                'landing.features_title' => ['Büronun gündəlik işi üçün', 'Для ежедневной работы бюро', 'For the studio’s everyday work'],
+                'landing.feature_projects_text' => ['Hər layihənin mərhələləri, tapşırıqları və son tarixləri var. Kim nə edir — aydın görünür.', 'У каждого проекта свои этапы, задачи и сроки. Сразу видно, кто чем занят.', 'Every project has its own stages, tasks and deadlines. You can see at a glance who is doing what.'],
+                'landing.feature_brief_text' => ['Müştəriyə link göndərirsiniz. Sualları öz vaxtında doldurur, cavablar sistemdə saxlanılır.', 'Вы отправляете клиенту ссылку. Он заполняет бриф в удобное время, а ответы сохраняются в системе.', 'You send the client a link. They answer the questions in their own time, and the answers are saved in the system.'],
+                'landing.feature_estimate_title' => ['Smeta və ödənişlər', 'Сметы и платежи', 'Estimates and payments'],
+                'landing.feature_estimate_text' => ['Smeta, ödənişlər və qalıq borc bir səhifədədir. Hesablama avtomatik aparılır.', 'Смета, платежи и остаток долга — на одной странице. Всё считается автоматически.', 'The estimate, payments and outstanding balance are on one page. Everything is calculated automatically.'],
+                'landing.feature_approval_title' => ['Müştəri təsdiqi', 'Согласование с клиентом', 'Client approval'],
+                'landing.feature_approval_text' => ['Qiyməti müştəriyə göndərirsiniz. O, «Razılaş» düyməsini basır — qərar tarixi ilə saxlanılır.', 'Вы отправляете клиенту цену. Он нажимает «Согласовать» — решение сохраняется с датой.', 'You send the price to the client. They press “Approve”, and the decision is saved with its date.'],
+                'landing.feature_chat_text' => ['Hər layihənin öz yazışması var. Komanda və müştəri eyni yerdə yazışır.', 'У каждого проекта своя переписка. Команда и клиент общаются в одном месте.', 'Each project has its own conversation. The team and the client talk in one place.'],
+                'landing.feature_languages_title' => ['Üç dil', 'Три языка', 'Three languages'],
+                'landing.feature_languages_text' => ['İnterfeys Azərbaycan, rus və ingilis dillərindədir. Hər istifadəçi öz dilini seçir.', 'Интерфейс доступен на азербайджанском, русском и английском. Каждый пользователь выбирает свой язык.', 'The interface is available in Azerbaijani, Russian and English. Each user picks their own language.'],
+
+                // Proses
+                'landing.process_title' => ['Brifdən müəllif nəzarətinə qədər', 'От брифа до авторского надзора', 'From brief to design supervision'],
+                'landing.step_brief' => ['Brif', 'Бриф', 'Brief'],
+                'landing.step_brief_text' => ['Müştəriyə link göndərirsiniz. Suallara öz vaxtında cavab verir — cavablar layihənin içində saxlanılır.', 'Вы отправляете клиенту ссылку. Он отвечает на вопросы в удобное время — ответы сохраняются внутри проекта.', 'You send the client a link. They answer in their own time, and the answers are kept inside the project.'],
+                'landing.step_concept' => ['Konsept', 'Концепция', 'Concept'],
+                'landing.step_concept_text' => ['Variantları portalda təqdim edirsiniz. Müştəri baxır, seçir və ya şərhlə geri qaytarır.', 'Вы показываете варианты в портале. Клиент смотрит, выбирает или возвращает с комментарием.', 'You present the options in the portal. The client reviews them, picks one or sends it back with a comment.'],
+                'landing.step_estimate' => ['Smeta', 'Смета', 'Estimate'],
+                'landing.step_estimate_text' => ['Smeta, ödənişlər və qalıq borc bir səhifədədir. Hesablama avtomatik aparılır.', 'Смета, платежи и остаток долга — на одной странице. Всё считается автоматически.', 'The estimate, payments and outstanding balance are on one page. Everything is calculated automatically.'],
+                'landing.step_approval' => ['Təsdiq', 'Согласование', 'Approval'],
+                'landing.step_approval_text' => ['Müştəri «Razılaş» düyməsini basır — qərar tarixi ilə birlikdə saxlanılır.', 'Клиент нажимает «Согласовать» — решение сохраняется вместе с датой.', 'The client presses “Approve”, and the decision is saved together with its date.'],
+                'landing.step_supervision' => ['Müəllif nəzarəti', 'Авторский надзор', 'Design supervision'],
+                'landing.step_supervision_text' => ['Obyektə səfərlər, fotolar və qeydlər layihənin gündəliyində toplanır.', 'Выезды на объект, фото и заметки собираются в дневнике проекта.', 'Site visits, photos and notes are collected in the project diary.'],
+                'landing.plan_floor' => ['Plan · 1-ci mərtəbə', 'План · 1-й этаж', 'Plan · Level 1'],
+                'landing.plan_bedroom' => ['YATAQ OTAĞI', 'СПАЛЬНЯ', 'BEDROOM'],
+                'landing.plan_kitchen' => ['MƏTBƏX', 'КУХНЯ', 'KITCHEN'],
+                'landing.plan_bathroom' => ['HAMAM', 'САНУЗЕЛ', 'BATHROOM'],
+                'landing.plan_living' => ['QONAQ OTAĞI', 'ГОСТИНАЯ', 'LIVING ROOM'],
+                'landing.plan_kids' => ['UŞAQ OTAĞI', 'ДЕТСКАЯ', 'KIDS’ ROOM'],
+                'landing.plan_approved' => ['TƏSDİQLƏNDİ', 'СОГЛАСОВАНО', 'APPROVED'],
+
+                // Müştəri portalı + demo kartı
+                'landing.portal_title' => ['Müştəriniz üçün ayrıca portal.', 'Отдельный портал для вашего клиента.', 'A dedicated portal for your client.'],
+                'landing.portal_lead' => ['Müştəri sistemi öyrənmir — sadəcə linkə daxil olur.', 'Клиенту не нужно осваивать систему — достаточно перейти по ссылке.', 'Your client doesn’t have to learn anything — they simply open a link.'],
+                'landing.portal_point_1' => ['Qeydiyyat yoxdur — e-poçtdakı linklə girir.', 'Без регистрации — вход по ссылке из письма.', 'No sign-up — they log in with the link from the email.'],
+                'landing.portal_point_2' => ['Layihənin gedişatını, sənədləri və ödənişləri görür.', 'Видит ход проекта, документы и платежи.', 'They see the project’s progress, documents and payments.'],
+                'landing.portal_point_3' => ['Təsdiqlərini telefonundan verir.', 'Согласовывает решения прямо с телефона.', 'They give approvals right from their phone.'],
+                'landing.demo_head' => ['Portal · Villa layihəsi', 'Портал · Проект виллы', 'Portal · Villa project'],
+                'landing.demo_progress' => ['Layihənin gedişatı', 'Ход проекта', 'Project progress'],
+                'landing.demo_item' => ['Yemək masası', 'Обеденный стол', 'Dining table'],
+                'landing.demo_waiting' => ['Təsdiqinizi gözləyir', 'Ожидает вашего согласования', 'Awaiting your approval'],
+                'landing.demo_approve' => ['Razılaş', 'Согласовать', 'Approve'],
+                'landing.demo_approved' => ['Razılaşdı ✓', 'Согласовано ✓', 'Approved ✓'],
+                'landing.demo_chat' => ['Təşəkkürlər. Sifarişi bu gün veririk.', 'Спасибо! Сегодня же оформим заказ.', 'Thank you. We’re placing the order today.'],
+                'landing.demo_caption' => ['Müştəri portalı — belə görünür', 'Так выглядит клиентский портал', 'This is what the client portal looks like'],
+
+                // Son CTA
+                'landing.cta_title' => ['Büronuzun bütün işi bir yerdə.', "Вся работа бюро\u{00A0}— в\u{00A0}одном месте.", 'All your studio’s work in one place.'],
+
+                // Loader (ilk ziyarət)
+                'landing.loader_title' => ["Memarlıq\nbürosu üçün\nidarəetmə\nsistemi", "Система\nуправления\nархитектурным\nбюро", "Management\nsystem for\narchitecture\nstudios"],
+                'landing.loader_clients' => ['Müştərilər və brif', 'Клиенты и бриф', 'Clients and brief'],
+                'landing.loader_ready' => ['Portal hazırdır', 'Портал готов', 'Portal ready'],
+                'landing.loader_skip' => ['Keçmək üçün klikləyin', 'Нажмите, чтобы пропустить', 'Click to skip'],
+                'landing.module_projects_short' => ['Layihələr', 'Проекты', 'Projects'],
+
+                // /giris — sifarişçinin giriş səhifəsi
+                'entry.meta_title' => ['Müştəri portalı — Archi CRM', 'Клиентский портал — Archi CRM', 'Client portal — Archi CRM'],
+                'entry.meta_description' => ['Archi CRM müştəri portalı: layihənizin gedişi, brif, razılaşdırmalar və sənədlər bir yerdə.', 'Клиентский портал Archi CRM: ход вашего проекта, бриф, согласования и документы в одном месте.', 'The Archi CRM client portal: your project’s progress, brief, approvals and documents in one place.'],
+                'entry.nav_home' => ['Ana səhifə', 'Главная', 'Home'],
+                'entry.cta' => ['Portala daxil ol', 'Войти в портал', 'Sign in to the portal'],
+                'entry.eyebrow' => ['Sifarişçi üçün', 'Для заказчика', 'For clients'],
+                'entry.title' => ['Layihəniz haqqında hər şey bir yerdə.', "Всё о\u{00A0}вашем проекте\u{00A0}— в\u{00A0}одном месте.", 'Everything about your project in one place.'],
+                'entry.lead' => ['Portalda brifi doldurursunuz, təqdim olunan variantları təsdiqləyirsiniz, mərhələləri, sənədləri və ödənişləri izləyirsiniz — dizaynerlə yazışma da elə buradadır.', 'В портале вы заполняете бриф, согласовываете предложенные варианты, следите за этапами, документами и платежами — здесь же и переписка с дизайнером.', 'In the portal you fill in the brief, approve the options presented to you and follow the stages, documents and payments — your conversation with the designer is right here too.'],
+                'entry.login_hint' => ['E-poçtla gələn link və ya menecerinizin verdiyi şifrə ilə', 'По ссылке из письма или по паролю от вашего менеджера', 'Using the email link or the password from your manager'],
+                'entry.note_label' => ['Qeyd', 'Примечание', 'Note'],
+                'entry.note' => ['Girişiniz yoxdursa, bürodakı menecerinizə yazın — sizə portal dəvəti göndərəcək.', 'Если у вас ещё нет доступа, напишите вашему менеджеру в бюро — он отправит приглашение в портал.', 'No access yet? Write to your manager at the studio and they will send you a portal invitation.'],
+                'entry.card_brief' => ['Brif', 'Бриф', 'Brief'],
+                'entry.card_brief_text' => ['Dizaynerin sizin üçün hazırladığı suallar — cavablar avtomatik saxlanılır, istənilən vaxt davam edə bilərsiniz.', 'Вопросы, которые дизайнер подготовил для вас: ответы сохраняются автоматически, продолжить можно в любой момент.', 'Questions your designer has prepared for you — answers are saved automatically, so you can carry on at any time.'],
+                'entry.card_approvals' => ['Razılaşdırmalar', 'Согласования', 'Approvals'],
+                'entry.card_approvals_text' => ['Smeta, konsept və materiallar sizə göndərilir; bir kliklə təsdiqləyir və ya şərhlə geri qaytarırsınız.', 'Смету, концепцию и материалы присылают вам на согласование: одобрите их в один клик или верните с комментарием.', 'The estimate, concept and materials are sent to you; approve them in one click or send them back with a comment.'],
+                'entry.card_stages' => ['Mərhələlər və sənədlər', 'Этапы и документы', 'Stages and documents'],
+                'entry.card_stages_text' => ['Layihənin hansı mərhələdə olduğunu, faylları, ödəniş qrafikini və müəllif nəzarəti fotolarını görürsünüz.', 'Вы видите, на каком этапе проект, файлы, график платежей и фото с авторского надзора.', 'You see what stage the project is at, the files, the payment schedule and the design supervision photos.'],
+                'entry.strip_portal' => ['Portal · Archi CRM', 'Портал · Archi CRM', 'Portal · Archi CRM'],
+                'entry.strip_flow' => ['Brif → Razılaşdırma → Mərhələlər → Sənədlər', 'Бриф → Согласование → Этапы → Документы', 'Brief → Approval → Stages → Documents'],
+            ],
         ];
 
         foreach ($strings as $group => $keys) {
             foreach ($keys as $key => $value) {
                 [$az, $ru, $en] = is_array($value) ? $value : explode('|', $value);
 
-                Translation::updateOrCreate(
-                    ['group' => $group, 'key' => $key],
-                    ['value' => ['az' => $az, 'ru' => $ru, 'en' => $en]],
-                );
+                $this->upsert($group, $key, ['az' => $az, 'ru' => $ru, 'en' => $en]);
             }
+        }
+    }
+
+    /**
+     * Yeni açar → yaradılır. Mövcud açarda YALNIZ boş dillər doldurulur: admin
+     * «Tərcümələr»də dəyişdirdiyi mətn seeder təkrar işlədiləndə üzərinə yazılmır
+     * (əvvəl updateOrCreate hər işləmədə admin redaktəsini silirdi). Mövcud mətni
+     * dəyişmək lazımdırsa — admin paneldən və ya ayrıca köçürmə ilə.
+     *
+     * @param  array<string, string>  $values
+     */
+    private function upsert(string $group, string $key, array $values): void
+    {
+        $row = Translation::firstOrNew(['group' => $group, 'key' => $key]);
+
+        foreach ($values as $locale => $text) {
+            $current = $row->exists ? $row->getTranslation('value', $locale, false) : null;
+
+            if ($current === null || $current === '') {
+                $row->setTranslation('value', $locale, $text);
+            }
+        }
+
+        if (! $row->exists || $row->isDirty()) {
+            $row->save();
         }
     }
 }
