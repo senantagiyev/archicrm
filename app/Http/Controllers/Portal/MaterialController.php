@@ -23,7 +23,7 @@ class MaterialController extends Controller
 {
     use ResolvesClientProjects;
 
-    public function download(int $project, int $material, int $version, int $index): StreamedResponse
+    public function download(Request $request, int $project, int $material, int $version, int $index): StreamedResponse
     {
         $project = $this->clientProject($project);
 
@@ -31,7 +31,9 @@ class MaterialController extends Controller
 
         abort_unless(in_array($version, $material->clientVersionIds(), true), 404);
 
-        return MaterialFiles::download($material->versions()->findOrFail($version), $index);
+        // `?view=1` — PDF/şəkil brauzerdə açılır (mərhələ səhifəsindəki «Bax»);
+        // qalan tiplər həmişə yüklənir.
+        return MaterialFiles::download($material->versions()->findOrFail($version), $index, $request->boolean('view'));
     }
 
     /**

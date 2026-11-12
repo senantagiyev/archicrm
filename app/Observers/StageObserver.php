@@ -3,11 +3,18 @@
 namespace App\Observers;
 
 use App\Models\Stage;
+use App\Services\Portal\ClientActivityNotifier;
 use App\Services\Projects\ReadinessService;
 
 class StageObserver
 {
     public function __construct(private readonly ReadinessService $readiness) {}
+
+    /** Müştəriyə «yeni mərhələ» bildirişi (portal + e-poçt). */
+    public function created(Stage $stage): void
+    {
+        app(ClientActivityNotifier::class)->stageCreated($stage);
+    }
 
     public function saved(Stage $stage): void
     {

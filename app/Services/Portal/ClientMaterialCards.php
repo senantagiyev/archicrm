@@ -11,6 +11,7 @@ use App\Models\Deliverable;
 use App\Models\Document;
 use App\Models\Project;
 use App\Models\Stage;
+use App\Support\MaterialFiles;
 use Illuminate\Support\Collection;
 
 /**
@@ -88,6 +89,10 @@ class ClientMaterialCards
             'name' => $file['name'],
             'size' => $file['size'],
             'url' => route('portal.materials.download', [$project, $material->id, $version->id, $index]),
+            // PDF/şəkil brauzerdə açıla bilir — «Bax» linki; qalanları yalnız yüklənir.
+            'view_url' => MaterialFiles::viewable($file['path'] ?? null)
+                ? route('portal.materials.download', [$project, $material->id, $version->id, $index, 'view' => 1])
+                : null,
         ]);
 
         // Kartdakı status — DƏRC EDİLMİŞ versiyaya görə (müştəri yalnız onu görür).

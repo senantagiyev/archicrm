@@ -80,6 +80,10 @@ class PortalNotificationsTest extends TestCase
 
     public function test_an_empty_list_shows_the_empty_state_message(): void
     {
+        // StudioWorld mərhələ/tapşırıq açır — onların «yeni mərhələ / tapşırıq»
+        // bildirişləri (PortalProjectUpdate) burada lazım deyil.
+        $this->studio->portalUser->notifications()->delete();
+
         $response = $this->actingAs($this->studio->portalUser, 'customer')
             ->get(route('portal.notifications'));
 

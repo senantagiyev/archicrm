@@ -341,8 +341,11 @@ class PortalBadges
                 ->on('a.subject_id', '=', 's.id')
                 ->where('a.subject_type', (new Stage)->getMorphClass()))
             ->whereIn('s.project_id', $projectIds)
-            ->where('a.event', 'updated')
-            // `logOnlyDirty`: açar yalnız status DƏYİŞƏNDƏ yazılır.
+            // Yeni açılan mərhələ də «yeni»dir (2026-11-12) — əvvəl yalnız
+            // status dəyişikliyi sayılırdı və təzə mərhələ nişansız qalırdı.
+            ->whereIn('a.event', ['created', 'updated'])
+            // `logOnlyDirty`: yeniləmədə açar yalnız status DƏYİŞƏNDƏ yazılır;
+            // yaradılışda status həmişə jurnaldadır.
             ->whereNotNull('a.properties->attributes->status')
             // Müştərinin öz qərarının nəticəsi onun üçün «yeni» deyil.
             ->where(fn (Builder $q) => $q

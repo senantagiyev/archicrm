@@ -506,10 +506,13 @@ class MaterialsRelationManager extends RelationManager
                 MaterialService::VISIBILITY_INTERNAL => 'Daxili',
                 MaterialService::VISIBILITY_PUBLISHED => 'Müştəriyə dərc et',
             ])
-            ->default(MaterialService::VISIBILITY_INTERNAL)
+            // Standart — müştəriyə dərc. Əvvəl «Daxili» idi: müştəri test zamanı
+            // (2026-11-11) mərhələyə yüklənmiş faylı görmədi, çünki heyət
+            // seçimi dəyişməyi unutmuşdu. Qaralamanı gizlətmək istisnadır.
+            ->default(MaterialService::VISIBILITY_PUBLISHED)
             ->inline()
             ->required()
-            ->helperText('Dərc etmək təsdiq demək deyil — razılaşdırma ayrıca göndərilir.');
+            ->helperText('«Müştəriyə dərc et» — fayl müştərinin portalında (Mərhələlər və Fayllar) görünür və yüklənə bilir. «Daxili» — yalnız komanda görür. Dərc etmək təsdiq demək deyil — razılaşdırma ayrıca göndərilir.');
     }
 
     // ───────────────────────────── Köməkçilər ─────────────────────────────

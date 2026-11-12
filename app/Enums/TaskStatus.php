@@ -2,8 +2,12 @@
 
 namespace App\Enums;
 
+use App\Enums\Concerns\TranslatesLabels;
+
 enum TaskStatus: string
 {
+    use TranslatesLabels;
+
     case Todo = 'todo';
     case InProgress = 'in_progress';
     case Review = 'review';

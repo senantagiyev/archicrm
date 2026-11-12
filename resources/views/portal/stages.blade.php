@@ -29,7 +29,9 @@
                 </span>
 
                 <div class="min-w-0 flex-1">
-                    <p class="truncate text-body font-semibold">{{ $stage->name }}</p>
+                    {{-- Mərhələ açılır: tapşırıqlar + dərc edilmiş fayllar (bax / yüklə). --}}
+                    <a href="{{ route('portal.stages.show', [$project, $stage]) }}" data-stage-open="{{ $stage->id }}"
+                       class="block truncate text-body font-semibold underline-offset-2 hover:underline">{{ $stage->name }}</a>
                     {{-- Plan tarixləri: başlanğıc — bitmə. Gecikmə plan bitməsinə görədir. --}}
                     @if ($stage->date_plan_start || $stage->date_plan_end)
                         <p class="mt-0.5 text-helper text-black/55">
@@ -46,6 +48,10 @@
                     @else
                         <p class="mt-1.5 text-helper text-black/45" data-stage-materials="{{ $stage->id }}">{{ t('portal.stage_materials', ['count' => 0]) }}</p>
                     @endif
+                    <p class="mt-1 text-helper text-black/55">
+                        {{ t('portal.stage_tasks_count', ['count' => $stage->client_tasks_count ?? 0]) }}
+                        · <a href="{{ route('portal.stages.show', [$project, $stage]) }}" class="font-semibold text-ink underline underline-offset-2">{{ t('portal.stage_open') }} →</a>
+                    </p>
                 </div>
 
                 <span class="flex flex-wrap items-center gap-3 sm:shrink-0">

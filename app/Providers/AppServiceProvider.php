@@ -36,6 +36,7 @@ use App\Observers\FinanceObserver;
 use App\Observers\LeadObserver;
 use App\Observers\StageObserver;
 use App\Observers\TaskObserver;
+use App\Services\Portal\ClientActivityNotifier;
 use App\Services\Portal\PortalBadges;
 use App\Support\Errors\LivewireErrorNotifier;
 use App\Translation\DatabaseTranslationLoader;
@@ -61,6 +62,10 @@ class AppServiceProvider extends ServiceProvider
         // Portal nişanları sorğu üzrə yaddaşda saxlanılır — `scoped`, ona görə
         // queue worker / uzun yaşayan proses köhnə rəqəmləri daşımır.
         $this->app->scoped(PortalBadges::class);
+
+        // Şablonla açılan mərhələlərin bildirişi bir yerə toplanır — vəziyyət
+        // observer ilə servis arasında paylaşılmalıdır.
+        $this->app->scoped(ClientActivityNotifier::class);
     }
 
     public function boot(): void

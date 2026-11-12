@@ -17,14 +17,37 @@ use Throwable;
  */
 class MaterialFiles
 {
-    public static function download(DeliverableVersion $version, int $index): StreamedResponse
+    /**
+     * Brauzerdə AÇILA bilən (yükləmədən baxılan) tiplər. SVG/HTML qəsdən yoxdur:
+     * öz domenimizdən inline verilən belə fayl skript işlədə bilərdi.
+     */
+    public const INLINE_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+    /**
+     * @param  bool  $inline  true — mümkündürsə brauzerdə aç (PDF/şəkil), yoxsa yüklə
+     */
+    public static function download(DeliverableVersion $version, int $index, bool $inline = false): StreamedResponse
     {
         $file = $version->files()[$index] ?? null;
 
         abort_if($file === null, 404, 'Fayl tapılmadı.');
         abort_unless(self::readable($file['path']), 404, 'Fayl tapılmadı.');
 
-        return Storage::disk(MaterialService::DISK)->download($file['path'], self::filename($file['name'], $file['path']));
+        $name = self::filename($file['name'], $file['path']);
+
+        if ($inline && self::viewable($file['path'])) {
+            return Storage::disk(MaterialService::DISK)->response($file['path'], $name, [
+                'X-Content-Type-Options' => 'nosniff',
+            ], 'inline');
+        }
+
+        return Storage::disk(MaterialService::DISK)->download($file['path'], $name);
+    }
+
+    /** Fayl brauzerdə təhlükəsiz açıla bilərmi (PDF / şəkil). */
+    public static function viewable(?string $path): bool
+    {
+        return in_array(strtolower(pathinfo((string) $path, PATHINFO_EXTENSION)), self::INLINE_EXTENSIONS, true);
     }
 
     /**

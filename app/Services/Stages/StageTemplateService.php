@@ -5,6 +5,7 @@ namespace App\Services\Stages;
 use App\Enums\StageStatus;
 use App\Models\Project;
 use App\Models\StageTemplate;
+use App\Services\Portal\ClientActivityNotifier;
 use Illuminate\Support\Carbon;
 
 class StageTemplateService
@@ -31,6 +32,13 @@ class StageTemplateService
      * sütunu yoxdur və operator mərhələni adı ilə tanıyır.
      */
     public function apply(Project $project, StageTemplate $template, ?Carbon $startFrom = null): void
+    {
+        // Şablon bir kliklə çoxlu mərhələ açır — müştəriyə hər biri üçün ayrı
+        // məktub yox, bir «N yeni mərhələ» bildirişi gedir.
+        app(ClientActivityNotifier::class)->collectStages(fn () => $this->createStages($project, $template, $startFrom));
+    }
+
+    private function createStages(Project $project, StageTemplate $template, ?Carbon $startFrom): void
     {
         $position = ($project->stages()->max('position') ?? 0) + 1;
         $cursor = $startFrom?->copy();

@@ -54,6 +54,9 @@ Route::prefix('portal')->name('portal.')->group(function () {
         Route::get('/projects/{project}/brief', [BriefController::class, 'index'])->name('brief');
         // Layihə bölmələri — Roomix-dəki tab dəsti.
         Route::get('/projects/{project}/stages', [StageController::class, 'index'])->name('stages');
+        // Mərhələnin öz səhifəsi: tapşırıqlar + dərc edilmiş fayllar (bildirişdən də açılır).
+        Route::get('/projects/{project}/stages/{stage}', [StageController::class, 'show'])
+            ->whereNumber('stage')->middleware('throttle:portal-read')->name('stages.show');
         Route::get('/projects/{project}/files', [FileController::class, 'index'])->name('files');
         Route::get('/projects/{project}/files/{file}/download', [FileController::class, 'download'])->name('files.download');
         // Material kartının faylı: yalnız dərc edilmiş / razılaşdırmaya göndərilmiş versiya.

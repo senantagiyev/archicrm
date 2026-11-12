@@ -6,6 +6,7 @@ use App\Enums\TaskStatus;
 use App\Models\Stage;
 use App\Models\Task;
 use App\Notifications\TaskAssigned;
+use App\Services\Portal\ClientActivityNotifier;
 use App\Services\Projects\ReadinessService;
 
 class TaskObserver
@@ -33,6 +34,12 @@ class TaskObserver
                 $task->assignee->notify(new TaskAssigned($task));
             }
         }
+    }
+
+    /** Müştəriyə «yeni tapşırıq» bildirişi (portal + e-poçt). */
+    public function created(Task $task): void
+    {
+        app(ClientActivityNotifier::class)->taskCreated($task);
     }
 
     public function deleted(Task $task): void
