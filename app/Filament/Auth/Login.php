@@ -42,16 +42,29 @@ class Login extends BaseLogin
     {
         $recaptcha = app(RecaptchaService::class);
 
-        if ($recaptcha->enabled()) {
-            $token = $this->data['captcha_token'] ?? null;
+        if (! $recaptcha->enabled()) {
+            return parent::authenticate();
+        }
 
+        $token = $this->data['captcha_token'] ?? null;
+        $response = null;
+
+        try {
             if (! $recaptcha->verify(is_string($token) ? $token : null, request()->ip())) {
                 throw ValidationException::withMessages([
                     'data.captcha_token' => t('portal.captcha_failed'),
                 ]);
             }
-        }
 
-        return parent::authenticate();
+            return $response = parent::authenticate();
+        } finally {
+            // Google hər token-i yalnız BİR dəfə qəbul edir. Əvvəl səhv paroldan
+            // sonra köhnə token qalırdı və düzgün parol da 90 saniyəyə qədər rədd
+            // olunurdu. Giriş baş tutmayıbsa brauzer dərhal təzə token alır.
+            if ($response === null) {
+                $this->data['captcha_token'] = null;
+                $this->dispatch('recaptcha-refresh');
+            }
+        }
     }
 }
