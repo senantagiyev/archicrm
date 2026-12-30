@@ -29,9 +29,14 @@ Route::prefix('portal')->name('portal.')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])
         ->middleware('throttle:auth')
         ->name('login.password');
-    Route::get('/magic/{clientUser}', [AuthController::class, 'magicLogin'])
+    // Linki AÇMAQ (GET) yalnız təsdiq səhifəsini göstərir, giriş düymə (POST) ilədir:
+    // poçt skanerləri linki müştəridən əvvəl açıb birdəfəlik token-i yandırmasın.
+    Route::get('/magic/{clientUser}', [AuthController::class, 'showMagicLogin'])
         ->middleware(['signed', 'throttle:auth'])
         ->name('magic-login');
+    Route::post('/magic/{clientUser}', [AuthController::class, 'magicLogin'])
+        ->middleware(['signed', 'throttle:auth'])
+        ->name('magic-login.confirm');
 
     Route::middleware('auth:customer')->group(function () {
         Route::post('/logout', [AuthController::class, 'logout'])->middleware('throttle:portal-write')->name('logout');

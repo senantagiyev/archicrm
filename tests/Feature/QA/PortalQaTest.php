@@ -115,7 +115,7 @@ class PortalQaTest extends TestCase
     {
         $link = $this->magicLinkFor($this->studio->portalUser);
 
-        $this->get($link)->assertRedirect(route('portal.home'));
+        $this->post($link)->assertRedirect(route('portal.home'));
 
         $this->assertAuthenticatedAs($this->studio->portalUser, 'customer');
         $this->assertNotNull($this->studio->portalUser->fresh()->last_login_at);
@@ -125,12 +125,13 @@ class PortalQaTest extends TestCase
     {
         $link = $this->magicLinkFor($this->studio->portalUser);
 
-        $this->get($link)->assertRedirect(route('portal.home'));
+        $this->post($link)->assertRedirect(route('portal.home'));
 
         // Token istifadədən sonra silinir — eyni link ikinci dəfə işləməməlidir.
         $this->post(route('portal.logout'));
 
         $this->get($link)->assertForbidden();
+        $this->post($link)->assertForbidden();
         $this->assertGuest('customer');
     }
 
@@ -1002,7 +1003,7 @@ class PortalQaTest extends TestCase
     public function test_a_revoked_portal_account_can_no_longer_authenticate(): void
     {
         // Real sessiya: əvvəlcə magic link ilə girir…
-        $this->get($this->magicLinkFor($this->studio->portalUser))
+        $this->post($this->magicLinkFor($this->studio->portalUser))
             ->assertRedirect(route('portal.home'));
 
         $this->assertAuthenticatedAs($this->studio->portalUser, 'customer');
@@ -1209,6 +1210,7 @@ class PortalQaTest extends TestCase
             'portal.notifications.read-all' => 'portal-write',
             'portal.login-link' => 'auth',
             'portal.magic-login' => 'auth',
+            'portal.magic-login.confirm' => 'auth',
         ] as $name => $limiter) {
             $route = $router->getRoutes()->getByName($name);
 

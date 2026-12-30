@@ -18,6 +18,9 @@ class TranslationSeeder extends Seeder
                 'email' => 'E-poçt|E-mail|Email',
                 'send_login_link' => 'Giriş linki göndər|Отправить ссылку|Send login link',
                 'login_no_link' => 'Linkiniz yoxdursa, bürodakı menecerinizə yazın — sizə portal dəvəti göndərəcək.|Если у вас нет ссылки, напишите вашему менеджеру в бюро — он отправит приглашение в портал.|No link yet? Ask your bureau manager to send you a portal invitation.',
+                // Məktubdakı birdəfəlik linkin təsdiq səhifəsi.
+                'magic_hint' => 'Salam, :name! Portala daxil olmaq üçün düyməni basın.|Здравствуйте, :name! Нажмите кнопку, чтобы войти в портал.|Hello, :name! Press the button to sign in to the portal.',
+                'magic_note' => 'Link yalnız bir dəfə işləyir.|Ссылка действует только один раз.|This link works only once.',
                 'captcha_failed' => 'Təhlükəsizlik yoxlaması alınmadı. Yenidən cəhd edin.|Проверка безопасности не пройдена. Попробуйте снова.|Security check failed. Please try again.',
                 'upload_blocked' => 'Bu fayl tipi (:ext) təhlükəsizlik səbəbindən qəbul edilmir.|Этот тип файла (:ext) не принимается по соображениям безопасности.|This file type (:ext) is blocked for security reasons.',
                 'upload_type_not_allowed' => 'Bu fayl formatı qəbul edilmir. İcazə verilən formatlardan istifadə edin.|Этот формат файла не разрешён. Используйте допустимые форматы.|This file format is not allowed. Use a permitted format.',

@@ -321,7 +321,7 @@ class PortalPasswordLoginTest extends TestCase
             ['clientUser' => $user->id, 't' => $plain],
         );
 
-        $this->get($url)->assertRedirect(route('portal.home'));
+        $this->post($url)->assertRedirect(route('portal.home'));
         $this->assertAuthenticatedAs($user, 'customer');
     }
 

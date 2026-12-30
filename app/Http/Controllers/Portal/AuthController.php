@@ -93,16 +93,42 @@ class AuthController extends Controller
         return redirect()->intended(route('portal.home'));
     }
 
-    public function magicLogin(Request $request, ClientUser $clientUser)
+    /**
+     * Məktubdakı linkin səhifəsi: yalnız «Daxil ol» düyməsi, heç nə dəyişmir.
+     *
+     * Əvvəl linkin AÇILMASI giriş idi və token-i silirdi. Gmail məktubdakı linki
+     * özü də açır (2026-12-30: müştəridən 1 saniyə əvvəl) — token yanır, müştəri
+     * isə 403 alırdı. Token indi yalnız düymə (POST) ilə işlənir.
+     */
+    public function showMagicLogin(Request $request, ClientUser $clientUser)
     {
-        // Single-use: the signed link carries a token that must match the stored
-        // hash; it is cleared on use so the link cannot be replayed (audit MEDIUM-2).
+        // Artıq bu linklə girib məktubdakı linkə yenidən basan müştəri xəta görməsin.
+        if (Auth::guard('customer')->id() === $clientUser->getKey()) {
+            return redirect()->route('portal.home');
+        }
+
+        $this->ensureMagicTokenIsValid($request, $clientUser);
+
+        return response()
+            ->view('portal.magic-login', ['clientUser' => $clientUser])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    private function ensureMagicTokenIsValid(Request $request, ClientUser $clientUser): void
+    {
         $token = (string) $request->query('t');
 
         abort_unless(
             filled($clientUser->magic_token) && hash_equals($clientUser->magic_token, hash('sha256', $token)),
             403,
         );
+    }
+
+    public function magicLogin(Request $request, ClientUser $clientUser)
+    {
+        // Single-use: the signed link carries a token that must match the stored
+        // hash; it is cleared on use so the link cannot be replayed (audit MEDIUM-2).
+        $this->ensureMagicTokenIsValid($request, $clientUser);
 
         Auth::guard('customer')->login($clientUser, remember: true);
 

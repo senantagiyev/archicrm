@@ -29,12 +29,22 @@ class BriefPresented extends Notification implements ShouldQueue
         $project = $this->brief->project;
         $title = $this->brief->template?->getTranslation('name', 'az') ?? 'Brif';
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject('Sizin üçün brif hazırlanıb — '.$project?->name)
             ->greeting('Salam, '.$notifiable->name.'!')
             ->line('«'.$title.'» brifi portalda doldurmaq üçün açıldı. Cavablarınız dizaynerə layihənin əsasını qurmaqda kömək edəcək.')
             ->line('İstənilən vaxt dayandırıb sonra davam edə bilərsiniz — cavablar avtomatik saxlanılır.')
             ->action('Brifi doldur', route('portal.brief', [$project, 'brief' => $this->brief->id]));
+
+        // Düymə giriş linki DEYİL: müştəri daxil olmayıbsa giriş səhifəsi açılır.
+        // Məktub bunu demədiyi üçün müştəri orada ilişib qalırdı (2026-12-30).
+        if (filled($notifiable->password)) {
+            return $mail
+                ->line('**Necə daxil olmalı:** e-poçtunuzu ('.$notifiable->email.') və menecerinizin verdiyi şifrəni yazın.')
+                ->line('Şifrəni bilmirsinizsə, giriş səhifəsində «Link ilə» bölməsini seçin — e-poçtunuza birdəfəlik giriş linki göndərəcəyik.');
+        }
+
+        return $mail->line('**Necə daxil olmalı:** giriş səhifəsində «Link ilə» bölməsini seçin və e-poçtunuzu ('.$notifiable->email.') yazın — sizə birdəfəlik giriş linki göndərəcəyik. Şifrə lazım deyil.');
     }
 
     public function toDatabase(object $notifiable): array

@@ -600,7 +600,7 @@ class RolesIsolationTest extends TestCase
     public function test_a_portal_session_never_reaches_the_admin_panel(): void
     {
         $url = $this->magicLinkFor($this->beta->portalUser);
-        $this->get($url)->assertRedirect(route('portal.home'));
+        $this->post($url)->assertRedirect(route('portal.home'));
 
         // Portal sessiyası ilə panel: giriş səhifəsinə yönləndirilir, 200 ALMAZ.
         $panel = $this->get(route('filament.app.pages.dashboard'));

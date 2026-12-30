@@ -105,9 +105,11 @@ class SecurityTest extends TestCase
         $cu->forceFill(['magic_token' => hash('sha256', $plain)])->save();
         $url = URL::temporarySignedRoute('portal.magic-login', now()->addHour(), ['clientUser' => $cu->id, 't' => $plain]);
 
-        $this->get($url)->assertRedirect(route('portal.home'));   // first use works
+        $this->get($url)->assertOk();                             // opening does not spend it
+        $this->post($url)->assertRedirect(route('portal.home'));  // first use works
         $this->post(route('portal.logout'));
         $this->get($url)->assertForbidden();                      // replay blocked
+        $this->post($url)->assertForbidden();
     }
 
     /** With reCAPTCHA enabled, a submit without a token is rejected. */

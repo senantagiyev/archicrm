@@ -131,7 +131,7 @@ class PortalLoginRedesignFlowTest extends TestCase
         $plain = 'qa-token-'.str_repeat('b', 30);
         $user->forceFill(['magic_token' => hash('sha256', $plain)])->save();
 
-        $this->get(URL::temporarySignedRoute('portal.magic-login', now()->addHour(), ['clientUser' => $user->id, 't' => $plain]))
+        $this->post(URL::temporarySignedRoute('portal.magic-login', now()->addHour(), ['clientUser' => $user->id, 't' => $plain]))
             ->assertRedirect(route('portal.home'));
         $this->assertAuthenticatedAs($user, 'customer');
     }
